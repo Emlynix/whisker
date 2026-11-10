@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -203,9 +204,11 @@ public:
     static MouseService start(Target target, drivers::Pick pick, std::function<void(Event)> on_event);
 
     MouseService(MouseService&&) = default;
-    MouseService& operator=(MouseService&&) = default;
+    // Stops this service's worker first (as the destructor does).
+    MouseService& operator=(MouseService&& o) noexcept;
     // Rust drop of the `Sender`: the worker sees `Disconnected` and ends.
-    // Must tolerate a moved-from (null) `tx_`.
+    // Here: closes the channel and joins the worker. Tolerates a
+    // moved-from (null) `tx_`.
     ~MouseService();
 
     void send(Command cmd) const;
@@ -215,10 +218,15 @@ public:
     void flush(std::chrono::milliseconds limit) const;
 
 private:
-    explicit MouseService(std::shared_ptr<util::Channel<Command>> tx) : tx_(std::move(tx)) {}
+    MouseService(std::shared_ptr<util::Channel<Command>> tx, std::thread worker) : tx_(std::move(tx)), worker_(std::move(worker)) {}
+
+    // Closes the channel and joins the worker.
+    void stop();
 
     // Rust `Sender<Command>`; the worker thread holds the other end.
     std::shared_ptr<util::Channel<Command>> tx_;
+    // Rust detaches it; joined here so no worker outlives the service.
+    std::thread worker_;
 };
 
 } // namespace mouse

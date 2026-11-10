@@ -274,6 +274,13 @@ std::string os_version();
 // so a crafted string can never start a program.
 bool open_url(std::string_view url);
 
+// Rust `std::env::current_exe()`: path of the running executable.
+std::optional<std::filesystem::path> current_exe();
+
+// Rust `Command::new(exe).arg(arg).spawn().is_ok()`: starts `exe` with one
+// argument and does not wait for it.
+bool spawn(const std::filesystem::path& exe, std::string_view arg);
+
 // ---- window -----------------------------------------------------------------
 
 namespace window {
