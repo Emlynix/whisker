@@ -529,7 +529,8 @@ FILE* open_file(const fs::path& p, const char* mode) {
     const std::wstring wmode(mode, mode + std::char_traits<char>::length(mode));
     return _wfopen(p.c_str(), wmode.c_str());
 #else
-    return std::fopen(p.c_str(), mode);
+    // "e": close-on-exec, so a child process never inherits the file.
+    return std::fopen(p.c_str(), (std::string(mode) + "e").c_str());
 #endif
 }
 

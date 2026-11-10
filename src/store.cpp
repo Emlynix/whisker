@@ -152,7 +152,8 @@ std::FILE* open_file(const fs::path& path, bool write) {
 #ifdef _WIN32
     return _wfopen(path.c_str(), write ? L"wb" : L"rb");
 #else
-    return std::fopen(path.c_str(), write ? "wb" : "rb");
+    // "e": close-on-exec, so curl or the browser never inherit the file.
+    return std::fopen(path.c_str(), write ? "wbe" : "rbe");
 #endif
 }
 

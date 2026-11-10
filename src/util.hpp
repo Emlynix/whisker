@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -183,14 +184,26 @@ inline std::string ascii_lower(std::string_view s) {
 
 // `printf` into a std::string; the C locale is never changed, so "." stays
 // the decimal point.
-template <class... A>
-std::string format(const char* fmt, A... args) {
-    const int n = std::snprintf(nullptr, 0, fmt, args...);
-    if (n <= 0) {
-        return {};
+// A C-variadic function, so GCC and MinGW check every call's arguments
+// against its format string (a template would hide them).
+#if defined(__MINGW32__)
+__attribute__((format(gnu_printf, 1, 2)))
+#elif defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+inline std::string format(const char* fmt, ...) {
+    va_list args, again;
+    va_start(args, fmt);
+    va_copy(again, args);
+    const int n = std::vsnprintf(nullptr, 0, fmt, args);
+    va_end(args);
+
+    std::string out;
+    if (n > 0) {
+        out.resize(static_cast<size_t>(n));
+        std::vsnprintf(out.data(), out.size() + 1, fmt, again);
     }
-    std::string out(static_cast<size_t>(n), '\0');
-    std::snprintf(out.data(), out.size() + 1, fmt, args...);
+    va_end(again);
     return out;
 }
 

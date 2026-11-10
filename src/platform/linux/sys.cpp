@@ -276,7 +276,8 @@ std::error_code write_file(const fs::path& path, std::string_view bytes) {
 }
 
 std::string error_text(const std::error_code& e) {
-    return util::format("%s (os error %d)", std::strerror(e.value()), e.value());
+    // message(), not strerror(): safe from any thread.
+    return util::format("%s (os error %d)", e.message().c_str(), e.value());
 }
 
 std::expected<fs::path, std::error_code> exe_path() {
