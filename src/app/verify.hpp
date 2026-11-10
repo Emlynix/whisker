@@ -87,6 +87,11 @@ public:
     std::span<const std::string> lines() const;
 
 private:
+#ifdef WHISKER_TESTS
+    // The ported tests read `checks_`.
+    friend struct VerifyTest;
+#endif
+
     Verify() = default;
 
     void restore(Knobs& k);

@@ -176,34 +176,9 @@ std::optional<std::string> read_file(const fs::path& path) {
     return out;
 }
 
-// Rust `std::fs::write` (create or truncate).
-bool write_file(const fs::path& path, std::string_view text) {
-    std::FILE* f = open_file(path, true);
-    if (f == nullptr) {
-        return false;
-    }
-    const bool written = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    const bool closed = std::fclose(f) == 0;
-    return written && closed;
-}
-
 // Config and statistics are the user's alone: 0600 on Unix.
 bool write_private(const fs::path& path, std::string_view text) {
-#ifndef _WIN32
-    std::error_code ec;
-    // `mode` applies only to a new file: drop a leftover one first.
-    fs::remove(path, ec);
-    // Rust opens the new file with `mode(0o600)`; here the empty file gets
-    // its mode before any byte is written.
-    if (!write_file(path, {})) {
-        return false;
-    }
-    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
-    if (ec) {
-        return false;
-    }
-#endif
-    return write_file(path, text);
+    return platform::write_private(path, text);
 }
 
 // ---- values ------------------------------------------------------------------

@@ -16,6 +16,7 @@ param(
     [long]$Now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 )
 $ErrorActionPreference = "Stop"
+$Only = @($Only | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -100,7 +101,7 @@ $exePath = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Out | Out-Null
 $outDir = (Resolve-Path $Out).Path
 $screen = [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
-$work = Join-Path ([IO.Path]::GetTempPath()) "whisker-shots-$PID"
+$work = Join-Path ([IO.Path]::GetTempPath()) "whisker-shots"
 
 foreach ($s in $scenes) {
     if ($Only -and -not ($Only | Where-Object { $s.name -like "*$_*" })) { continue }

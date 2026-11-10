@@ -151,7 +151,10 @@ Stats Stats::start() {
         KEEP = state;
     }
 
-    input::start(on_input);
+    // Demo mode counts nothing, so the numbers on screen stay put.
+    if (!platform::demo()) {
+        input::start(on_input);
+    }
     return Stats(std::move(state));
 }
 

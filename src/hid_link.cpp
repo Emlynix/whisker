@@ -133,9 +133,17 @@ std::vector<Interface> config_interfaces() {
 
 } // namespace
 
+// Mouse collections; none in demo mode.
+static std::vector<Interface> mice() {
+    if (platform::demo()) {
+        return {};
+    }
+    return platform::hid::mice();
+}
+
 std::vector<DeviceInfo> list_mice() {
     std::vector<DeviceInfo> out;
-    for (const Interface& i : platform::hid::mice()) {
+    for (const Interface& i : mice()) {
         if (std::ranges::any_of(out, [&](const DeviceInfo& d) { return d.vid == i.info.vid && d.pid == i.info.pid; })) {
             continue;
         }
@@ -146,7 +154,7 @@ std::vector<DeviceInfo> list_mice() {
 
 std::vector<HidDevice> mouse_devices() {
     std::vector<HidDevice> out;
-    for (Interface& m : platform::hid::mice()) {
+    for (Interface& m : mice()) {
         if (std::ranges::any_of(out, [&](const HidDevice& d) { return d.info.vid == m.info.vid && d.info.pid == m.info.pid; })) {
             continue;
         }

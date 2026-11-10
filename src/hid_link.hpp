@@ -87,7 +87,14 @@ struct HidDevice {
 namespace raw {
 using ::hid_link::Interface;
 using ::platform::hid::Channel;
-using ::platform::hid::interfaces;
+
+// Collections of a vendor; none in demo mode.
+inline std::vector<Interface> interfaces(uint16_t vid) {
+    if (::platform::demo()) {
+        return {};
+    }
+    return ::platform::hid::interfaces(vid);
+}
 } // namespace raw
 
 class HidLink {

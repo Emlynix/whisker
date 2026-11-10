@@ -13,7 +13,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 # Static C runtime: the exe needs no redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+# Link-time optimisation where the toolchain has it (some MinGW builds do not).
+include(CheckIPOSupported)
+check_ipo_supported(RESULT HAS_IPO OUTPUT IPO_NOTE)
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ${HAS_IPO})
+
+# CMake's defaults turn exceptions and RTTI on; we build without both.
+if(MSVC)
+    string(REGEX REPLACE "/EH[a-z]+|/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    # Size before speed: the app idles in the tray.
+    string(REPLACE "/O2" "/O1" CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
+    # Hybrid C runtime: the C++ library is linked in, the universal CRT
+    # comes from Windows itself (part of Windows 10 and later). No
+    # redistributable needed, and the exe stays small.
+    add_link_options($<$<CONFIG:Release>:/NODEFAULTLIB:libucrt.lib> $<$<CONFIG:Release>:/DEFAULTLIB:ucrt.lib>)
+endif()
 
 # ---- files embedded into the binary (Rust include_str! / include_bytes!) ----
 set(GEN "${CMAKE_SOURCE_DIR}/build/gen")
@@ -54,8 +68,7 @@ function(whisker_target name)
     target_compile_definitions(${name} PRIVATE WHISKER_VERSION="${PROJECT_VERSION}")
     if(MSVC)
         # No exceptions, no RTTI; small code first.
-        string(REGEX REPLACE "/EH[a-z]+|/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-        target_compile_options(${name} PRIVATE /EHs-c- /GR- /W4 /utf-8 /Zc:preprocessor /Gy /Gw $<$<CONFIG:Release>:/O1>)
+        target_compile_options(${name} PRIVATE /EHs-c- /GR- /W4 /utf-8 /Zc:preprocessor /Gy /Gw)
         target_compile_definitions(${name} PRIVATE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
         target_link_options(${name} PRIVATE $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>)
     else()

@@ -123,10 +123,81 @@ bool spawn(const std::filesystem::path& exe, std::string_view arg) {
     return win::start_process(exe, win::command_line(exe, args), nullptr, 0);
 }
 
+// Rust `std::fs::write` (create or truncate): no per-user mode on Windows,
+// the profile folder is the user's already.
+bool write_private(const std::filesystem::path& path, std::string_view text) {
+    const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    // WriteFile takes at most a DWORD per call.
+    bool ok = true;
+    while (ok && !text.empty()) {
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(text.size(), MAXDWORD));
+        DWORD written = 0;
+        ok = WriteFile(f, text.data(), chunk, &written, nullptr) != 0 && written > 0;
+        text.remove_prefix(written);
+    }
+    const bool closed = CloseHandle(f) != 0;
+    return ok && closed;
+}
+
+bool write_new(const std::filesystem::path& path, std::span<const uint8_t> bytes) {
+    // CREATE_NEW fails when the file exists: nothing is ever overwritten.
+    const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    // WriteFile takes at most a DWORD per call.
+    bool ok = true;
+    while (ok && !bytes.empty()) {
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(bytes.size(), MAXDWORD));
+        DWORD written = 0;
+        ok = WriteFile(f, bytes.data(), chunk, &written, nullptr) != 0 && written > 0;
+        bytes = bytes.subspan(written);
+    }
+    ok = ok && FlushFileBuffers(f) != 0;
+    const bool closed = CloseHandle(f) != 0;
+    return ok && closed;
+}
+
+// Rust `std::env::args()`: the UTF-16 command line, split the way the CRT
+// splits it; `argv` would be in the ANSI code page.
+std::vector<std::string> args(int argc, char** argv) {
+    std::vector<std::string> out;
+    int n = 0;
+    LPWSTR* wide_args = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (wide_args == nullptr) {
+        // No UTF-16 line: the CRT's `argv` is better than nothing.
+        for (int i = 0; i < argc; i++) {
+            out.emplace_back(argv[i]);
+        }
+        return out;
+    }
+    for (int i = 0; i < n; i++) {
+        out.push_back(win::narrow(wide_args[i]));
+    }
+    LocalFree(wide_args);
+    return out;
+}
+
+// Nothing to set up: Windows has no SIGPIPE.
+void init_runtime() {}
+
 } // namespace platform
 
 #ifdef WHISKER_TESTS
 #include "test.hpp"
+
+TEST(only_web_links_open) {
+    using platform::is_web_url;
+    CHECK(is_web_url("https://github.com/Emlynix/whisker"));
+    CHECK(!is_web_url("file:///C:/Windows/System32/calc.exe"));
+    CHECK(!is_web_url(R"(C:\Windows\notepad.exe)"));
+    CHECK(!is_web_url("https://x.y/a b"));
+}
 
 TEST(os_version_names_windows_and_build) {
     const std::string v = platform::os_version();

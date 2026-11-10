@@ -111,6 +111,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -285,6 +286,31 @@ bool spawn(const std::filesystem::path& exe, std::string_view arg);
 // read. Unix: a leftover file is removed, then the new one is created with
 // mode 0600 in one step (`OpenOptions::mode`). Windows: `std::fs::write`.
 bool write_private(const std::filesystem::path& path, std::string_view text);
+
+// Rust `OpenOptions::new().write(true).create_new(true)` + `write_all` +
+// `sync_all`: writes `bytes` to a file that must not exist yet and waits
+// until they are on disk. False when the file exists or anything fails.
+bool write_new(const std::filesystem::path& path, std::span<const uint8_t> bytes);
+
+// Rust `std::env::args()`: the command line as UTF-8. Windows reads the
+// UTF-16 command line (`argv` is in the ANSI code page); Linux takes `argv`.
+std::vector<std::string> args(int argc, char** argv);
+
+// Start-up the Rust runtime did before `main`: Unix ignores SIGPIPE, so a
+// write to a closed pipe or socket fails with EPIPE instead of killing the
+// process. Windows: nothing to do.
+void init_runtime();
+
+// Debug builds: `WHISKER_DEMO` keeps the app off all hardware and other
+// instances, so screenshots are repeatable: no HID, no input hook, no
+// single-instance claim.
+inline bool demo() {
+#ifndef NDEBUG
+    return std::getenv("WHISKER_DEMO") != nullptr;
+#else
+    return false;
+#endif
+}
 
 // ---- window -----------------------------------------------------------------
 

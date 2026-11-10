@@ -544,6 +544,33 @@ bool write_private(const fs::path& path, std::string_view text) {
     return !write_mode(path, text, OWNER_RW);
 }
 
+bool write_new(const fs::path& path, std::span<const uint8_t> bytes) {
+    // O_EXCL fails when the file exists: nothing is ever overwritten.
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, NEW_FILE_MODE);
+    if (fd < 0) {
+        return false;
+    }
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    bool ok = !write_all(fd, text);
+    ok = ok && ::fsync(fd) == 0;
+    return ::close(fd) == 0 && ok;
+}
+
+// Rust `std::env::args()`: argv is already the bytes the program got.
+std::vector<std::string> args(int argc, char** argv) {
+    std::vector<std::string> out;
+    for (int i = 0; i < argc; i++) {
+        out.emplace_back(argv[i]);
+    }
+    return out;
+}
+
+// Rust's runtime sets SIGPIPE to ignored before `main`; the backend relies
+// on it (sockets, pipes to child processes).
+void init_runtime() {
+    ::signal(SIGPIPE, SIG_IGN);
+}
+
 } // namespace platform
 
 #ifdef WHISKER_TESTS

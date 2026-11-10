@@ -17,12 +17,6 @@
 #include <optional>
 #include <thread>
 
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
-
 namespace update {
 
 namespace {
@@ -566,19 +560,7 @@ std::optional<std::vector<uint8_t>> read_file(const fs::path& p) {
 // `sync_all`. `create_new` (`"x"`): never write through a file or link
 // planted there.
 bool write_new(const fs::path& p, std::span<const uint8_t> bytes) {
-    FILE* f = open_file(p, "wbx");
-    if (f == nullptr) {
-        return false;
-    }
-    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
-    ok = ok && std::fflush(f) == 0;
-#ifdef _WIN32
-    ok = ok && _commit(_fileno(f)) == 0;
-#else
-    ok = ok && fsync(fileno(f)) == 0;
-#endif
-    ok = std::fclose(f) == 0 && ok;
-    return ok;
+    return platform::write_new(p, bytes);
 }
 
 // `exe.new` written and verified on disk, `exe` -> `exe.old`, `exe.new` -> `exe`.
