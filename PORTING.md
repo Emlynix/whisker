@@ -150,3 +150,27 @@ src/a.hpp src/b.cpp` only checks that the files compile.
   `constexpr std::array<std::string_view, COUNT>`), converted by script
   from `i18n.rs`. `i18n.cpp` includes it; do not retype the tables.
 - `WHISKER_VERSION` (a string literal define) is `env!("CARGO_PKG_VERSION")`.
+
+## Conventions fixed by the headers
+
+The headers in `src/` are the contract; implement against them.
+
+- Data-carrying enums come in two shapes, both `std::variant`:
+  `struct E : std::variant<e::A, e::B> { using variant::variant; }`
+  (protocol, mouse, devices, update, gfx, theme, tray, shell; tuple
+  fields are `_0`, `_1`) and `using E = std::variant<e::A, e::B>` (view,
+  app; named fields). Case structs live in a snake_case namespace named
+  after the enum. `std::get_if` and `std::visit` work on both.
+- Methods of plain enums are free functions in a snake_case namespace
+  (`polling_rate::hz(r)`, `gfx::size::px(s)`) or plain functions
+  (`view::nav(page)`, `i18n::code(lang)`).
+- Rust `Type::new()` is `Type::new_()`; names clashing with a method or
+  keyword end in `_`; private fields of classes end in `_`.
+- Inside `namespace platform`, write other modules from the global
+  namespace (`::gfx::Color`), because `platform::gfx` exists.
+- You may fix your own module's header when the implementation shows it
+  is wrong. A change to another module's header must be minimal; report it.
+- While modules are still missing, a test binary may not link. Put
+  stand-ins for functions of modules that have no `.cpp` yet into
+  `tests/stubs/<your-area>_stub.cpp` (never into `src/`), and list them
+  in your report so they can be deleted later.

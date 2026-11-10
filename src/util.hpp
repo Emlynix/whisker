@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <expected>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -195,30 +196,64 @@ std::string format(const char* fmt, A... args) {
 
 // ---- threads --------------------------------------------------------------
 
-// Rust `mpsc::channel`: many senders, one receiver, unbounded.
+// Why a receive came back without a value.
+enum class RecvError { Timeout, Disconnected };
+
+// Rust `mpsc::channel`: many senders, one receiver, unbounded. Rust
+// disconnects when the last sender is dropped; here the sending side
+// calls `close()`. Values sent before the close are still delivered.
 template <class T>
 class Channel {
 public:
-    void send(T v) {
+    // False when the channel is closed (Rust `send` on a dropped receiver).
+    bool send(T v) {
         {
             std::lock_guard lock(m_);
+            if (closed_) {
+                return false;
+            }
             q_.push_back(std::move(v));
         }
         cv_.notify_one();
+        return true;
     }
 
-    // Blocks until a value arrives.
-    T recv() {
+    // Rust: dropping the sender. Wakes a waiting receiver.
+    void close() {
+        {
+            std::lock_guard lock(m_);
+            closed_ = true;
+        }
+        cv_.notify_all();
+    }
+
+    // Rust `recv()`: blocks; None once closed and drained.
+    std::optional<T> recv() {
         std::unique_lock lock(m_);
-        cv_.wait(lock, [this] { return !q_.empty(); });
-        T v = std::move(q_.front());
-        q_.pop_front();
-        return v;
+        cv_.wait(lock, [this] { return !q_.empty() || closed_; });
+        return pop();
     }
 
-    // Rust `try_recv()`.
+    // Rust `try_recv()`: None when empty (or closed and drained).
     std::optional<T> try_recv() {
         std::lock_guard lock(m_);
+        return pop();
+    }
+
+    // Rust `recv_timeout(d)`.
+    template <class Rep, class Period>
+    std::expected<T, RecvError> recv_timeout(std::chrono::duration<Rep, Period> d) {
+        std::unique_lock lock(m_);
+        cv_.wait_for(lock, d, [this] { return !q_.empty() || closed_; });
+        if (auto v = pop()) {
+            return std::move(*v);
+        }
+        return std::unexpected(closed_ ? RecvError::Disconnected : RecvError::Timeout);
+    }
+
+private:
+    // Caller holds the lock.
+    std::optional<T> pop() {
         if (q_.empty()) {
             return std::nullopt;
         }
@@ -227,22 +262,10 @@ public:
         return v;
     }
 
-    // Rust `recv_timeout(d)`: None when nothing came in time.
-    template <class Rep, class Period>
-    std::optional<T> recv_timeout(std::chrono::duration<Rep, Period> d) {
-        std::unique_lock lock(m_);
-        if (!cv_.wait_for(lock, d, [this] { return !q_.empty(); })) {
-            return std::nullopt;
-        }
-        T v = std::move(q_.front());
-        q_.pop_front();
-        return v;
-    }
-
-private:
     std::mutex m_;
     std::condition_variable cv_;
     std::deque<T> q_;
+    bool closed_ = false;
 };
 
 } // namespace util

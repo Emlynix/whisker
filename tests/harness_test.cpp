@@ -22,7 +22,16 @@ TEST(channel_delivers_in_order) {
     util::Channel<int> ch;
     ch.send(1);
     ch.send(2);
-    CHECK_EQ(ch.recv(), 1);
+    CHECK_EQ(*ch.recv(), 1);
     CHECK_EQ(*ch.try_recv(), 2);
     CHECK(!ch.try_recv());
+    CHECK(ch.recv_timeout(std::chrono::milliseconds(1)).error() == util::RecvError::Timeout);
+
+    // Closing delivers what is queued, then reports the disconnect.
+    ch.send(3);
+    ch.close();
+    CHECK(!ch.send(4));
+    CHECK_EQ(*ch.recv(), 3);
+    CHECK(!ch.recv());
+    CHECK(ch.recv_timeout(std::chrono::milliseconds(1)).error() == util::RecvError::Disconnected);
 }
