@@ -281,6 +281,11 @@ std::optional<std::filesystem::path> current_exe();
 // argument and does not wait for it.
 bool spawn(const std::filesystem::path& exe, std::string_view arg);
 
+// Rust `store::write_private`: writes `text` to a file only the user may
+// read. Unix: a leftover file is removed, then the new one is created with
+// mode 0600 in one step (`OpenOptions::mode`). Windows: `std::fs::write`.
+bool write_private(const std::filesystem::path& path, std::string_view text);
+
 // ---- window -----------------------------------------------------------------
 
 namespace window {
