@@ -1,0 +1,133 @@
+# Porting Whisker from Rust to C++
+
+Source of truth: the Rust repo at `Z:\WORK\white_shark\whisker` (commit
+`ab21a82`). Goal: the same app, 1:1 in look and behaviour, in C++23.
+Port, do not redesign: same modules, same names, same constants, same
+order of operations, same comments.
+
+## Layout
+
+```
+Rust                               C++
+src/foo.rs                         src/foo.hpp + src/foo.cpp
+src/foo/bar.rs                     src/foo/bar.hpp + src/foo/bar.cpp
+src/platform/mod.rs                src/platform/platform.hpp   (the contract)
+src/platform/windows/x.rs          src/platform/windows/x.cpp  (implements platform.hpp)
+src/platform/linux/x.rs            src/platform/linux/x.cpp
+#[cfg(test)] mod tests { .. }      bottom of the same .cpp, inside #ifdef WHISKER_TESTS
+include_str!("../data/mice.toml")  generated header (CMake), see data/
+```
+
+Includes are relative to `src/`: `#include "hid_link.hpp"`,
+`#include "platform/platform.hpp"`. Every header starts with
+`#pragma once` and compiles on its own.
+
+## Language rules
+
+- C++23. No exceptions, no RTTI (`/EHs-c- /GR-`, `-fno-exceptions
+  -fno-rtti`): never `throw`, `try`, `dynamic_cast`, `typeid`, and no
+  throwing helpers (`std::stoi`, `.at()`, `std::function` on an empty
+  target). Parse numbers with `std::from_chars`.
+- No `<iostream>`, `<format>`, `<print>`, `<regex>`, `<sstream>`,
+  `<locale>` (binary size). Format with `snprintf` or `util::fill`.
+- Windows headers only inside `src/platform/windows/*.cpp`; GTK/Linux
+  headers only inside `src/platform/linux/*.cpp`. Everything else is
+  portable and must compile with MSVC, GCC and MinGW.
+- `#ifndef NDEBUG` is `cfg(debug_assertions)`; `#ifdef _WIN32` is
+  `cfg(windows)`; `#ifdef __linux__` is `cfg(target_os = "linux")`.
+
+## Names
+
+- One namespace per module, same path: `crate::view::buttons::draw` is
+  `view::buttons::draw`. The platform backends both define
+  `platform::window`, `platform::hid`, … exactly as `platform.hpp`
+  declares them.
+- Keep every Rust name as it is: `snake_case` functions and fields,
+  `PascalCase` types and enum variants, `UPPER_CASE` constants.
+  If a name is a C++ keyword or a common macro (`delete`, `default`,
+  `new`, `small`, `near`, `min`, `max`, `ERROR`), append `_`.
+- `pub` items go into the header. Everything else stays in the `.cpp`
+  in an anonymous namespace (or `static`). Do not widen visibility.
+  Private items that a sibling file of the same module needs (e.g.
+  `impl App` spread over `app/*.rs`) go into `src/<module>/internal.hpp`.
+
+## Types
+
+| Rust | C++ |
+|---|---|
+| `u8 u16 u32 u64 i32 i64 usize f32 f64` | `uint8_t uint16_t uint32_t uint64_t int32_t int64_t size_t float double` |
+| `String` / `&str` param / `&'static str` | `std::string` / `std::string_view` / `std::string_view` |
+| `Vec<T>` / `&[T]` / `[T; N]` | `std::vector<T>` / `std::span<const T>` / `std::array<T, N>` |
+| `Option<T>` / `Option<&T>` | `std::optional<T>` / `const T*` |
+| `Result<T, E>` | `std::expected<T, E>` |
+| `&T` / `&mut T` / `&'static T` | `const T&` / `T&` / `const T&` (or `const T*` in fields) |
+| `Box<dyn Fn(A) -> R>` / `fn(A) -> R` | `std::function<R(A)>` / `R (*)(A)` |
+| `HashMap` / `BTreeMap` / `HashSet` | `std::unordered_map` / `std::map` / `std::unordered_set` |
+| `PathBuf` / `&Path` | `std::filesystem::path` / `const std::filesystem::path&` |
+| `Duration` / `Instant` | `std::chrono::milliseconds` / `std::chrono::steady_clock::time_point` |
+| unit-only `enum` | `enum class` (same variant order, same explicit values) |
+| `enum` with data | `std::variant` of small structs named after the variants, inside a namespace or as nested types; match with `std::get_if` or `std::visit(util::overloaded{..})` |
+| `struct` with `#[derive(PartialEq)]` | add `bool operator==(const T&) const = default;` |
+| `#[derive(Default)]` | default member initialisers |
+| `Mutex<T>` / `mpsc::channel` / `thread::spawn` | `std::mutex` + value / `util::Channel<T>` / `std::thread` |
+| tuple return | `std::pair` / `std::tuple` / a small named struct when it reads better |
+
+Option chains map to the C++23 monadic calls: `.map` → `.transform`,
+`.and_then` → `.and_then`, `.or_else` → `.or_else`,
+`.unwrap_or(x)` → `.value_or(x)`, `.filter(p)` → `util::filter(o, p)`.
+
+## Semantics that differ
+
+- Integer overflow: Rust panics in debug and has explicit
+  `wrapping_*` / `saturating_*` / `checked_*`. Use the helpers in
+  `util.hpp`; cast explicitly (`as u8` truncates: `static_cast<uint8_t>`).
+- `as` from float to int saturates in Rust: use `util::to_int<T>(f)`.
+- Slices are bounds-checked in Rust. Where Rust uses `.get(i)` keep the
+  check; where it indexes directly and the index comes from outside
+  (device replies, files, network) add the check – a panic there was a
+  clean abort, in C++ it is memory corruption.
+- Strings are UTF-8 bytes. `chars()`, `char_indices()`, `to_uppercase()`
+  on non-ASCII text need the helpers in `util.hpp` (`utf8::*`).
+- `unwrap()` / `expect()` / `unreachable!()` on "cannot happen":
+  `util::must(opt)` / `util::unreachable()`, which abort.
+- Float formatting: `{:.2}` → `snprintf("%.2f")`; mind that `snprintf`
+  obeys the C locale – never call `setlocale`.
+
+## Code style (owner's rules)
+
+- Early returns, no deep nesting; braces on every `if`.
+- No magic numbers or strings: keep the Rust constants.
+- Function names under 30 characters; enums instead of bool parameters.
+- Empty lines between logical blocks; a short comment says what and
+  why – carry the Rust comments and ASCII diagrams over.
+- Layers talk only to the layer below (view → app → mouse → drivers /
+  protocol → hid_link → platform).
+
+## Tests
+
+Each Rust `#[test]` is ported with the same name and the same
+assertions, at the bottom of the module's `.cpp`:
+
+```cpp
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+TEST(long_mouse_name_wraps_in_two_lines) {
+    CHECK_EQ(first, "Logitech Marathon");
+    CHECK(text_w(first, Size::Caption) <= W);
+}
+#endif
+```
+
+`#[ignore]` tests become `TEST_IGNORED(name)`.
+
+Build and run the tests of chosen files (they are compiled together with
+`tests/test_main.cpp` and `-DWHISKER_TESTS`):
+
+```
+pwsh tools/check.ps1 src/keys.cpp src/theme.cpp          # MSVC
+wsl -e bash tools/check.sh src/keys.cpp src/theme.cpp     # GCC, Linux
+```
+
+Pass every `.cpp` the test binary needs to link. `tools/check.ps1 -Syntax
+src/a.hpp src/b.cpp` only checks that the files compile.
