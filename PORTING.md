@@ -131,3 +131,22 @@ wsl -e bash tools/check.sh src/keys.cpp src/theme.cpp     # GCC, Linux
 
 Pass every `.cpp` the test binary needs to link. `tools/check.ps1 -Syntax
 src/a.hpp src/b.cpp` only checks that the files compile.
+
+## Generated and converted files
+
+- `build/gen/embed_*.inc` (made by CMake, `tools/embed.cmake`): the bytes
+  of `data/mice.toml`, `src/devices/snapshot.txt`,
+  `bundle/linux/70-whisker.rules` and `assets/icon.ico`. Use them where
+  Rust has `include_str!` / `include_bytes!`:
+
+  ```cpp
+  constexpr unsigned char MICE_BYTES[] = {
+  #include "embed_mice_toml.inc"
+  };
+  const std::string_view MICE(reinterpret_cast<const char*>(MICE_BYTES), sizeof MICE_BYTES);
+  ```
+
+- `src/i18n_tables.inc`: the 13 translation tables (`EN`, `SK`, … as
+  `constexpr std::array<std::string_view, COUNT>`), converted by script
+  from `i18n.rs`. `i18n.cpp` includes it; do not retype the tables.
+- `WHISKER_VERSION` (a string literal define) is `env!("CARGO_PKG_VERSION")`.
