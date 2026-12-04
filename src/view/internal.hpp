@@ -26,6 +26,9 @@ inline const theme::Theme& th() {
     return theme::current();
 }
 
+// Rust `Page::title` (private to view.rs; the text mode names its pages).
+i18n::T title(Page page);
+
 // Custom title bar: logo, app name, mouse name, window buttons.
 inline constexpr float TITLE_H = 32.0f;
 // Status bar across the bottom of the window.
