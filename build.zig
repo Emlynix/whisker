@@ -144,7 +144,7 @@ fn sources(b: *std.Build, dirs: []const []const u8) []const []const u8 {
     for (dirs) |dir| {
         // A file added to the folder configures the build again.
         b.dependOnDirectoryContents(b.path(dir));
-        var handle = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch |err| {
+        var handle = b.root.openDir(io, dir, .{ .iterate = true }) catch |err| {
             std.debug.panic("cannot list {s}: {t}", .{ dir, err });
         };
         defer handle.close(io);
