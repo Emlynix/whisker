@@ -1,11 +1,15 @@
 // Drawing driver over Cairo (shapes) and PangoCairo (text) on the
 // drawing area's context. GTK hands the context in logical pixels with
 // the monitor scale already applied, so coordinates are DIPs as is.
+#include <fontconfig/fontconfig.h>
 #include <gtk/gtk.h>
+#include <sys/stat.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <numbers>
 
+#include "fonts.hpp"
 #include "platform/linux/internal.hpp"
 #include "platform/platform.hpp"
 
@@ -13,6 +17,7 @@ namespace platform::gfx {
 
 using ::gfx::Align;
 using ::gfx::Color;
+using ::gfx::Face;
 using ::gfx::Rect;
 using ::gfx::Seg;
 using ::gfx::Size;
@@ -20,10 +25,63 @@ using ::gfx::Weight;
 
 namespace {
 
-// Used when GTK reports no UI font.
-constexpr std::string_view FALLBACK_FAMILY = "Sans";
+namespace fs = std::filesystem;
+
+// Folder under the user's cache dir the bundled fonts are unpacked to.
+constexpr std::string_view FONT_DIR = "whisker/fonts";
+// Bytes of a pixel of an off-window frame: B, G, R, A.
+constexpr size_t PIXEL_BYTES = 4;
 constexpr double PI = std::numbers::pi;
 constexpr double FRAC_PI_2 = std::numbers::pi / 2.0;
+
+// `$XDG_CACHE_HOME`, else `~/.cache`.
+std::optional<fs::path> cache_dir() {
+    const auto set = [](const char* name) -> std::optional<fs::path> {
+        const char* v = std::getenv(name);
+        if (v == nullptr || *v == '\0') {
+            return std::nullopt;
+        }
+        return fs::path(v);
+    };
+    if (auto d = set("XDG_CACHE_HOME")) {
+        return d;
+    }
+    return set("HOME").transform([](const fs::path& h) { return h / ".cache"; });
+}
+
+// Rust `std::fs::metadata(path).is_ok_and(|m| m.len() == len)`.
+bool has_size(const fs::path& path, size_t len) {
+    struct stat st{};
+    return ::stat(path.c_str(), &st) == 0 && static_cast<uint64_t>(st.st_size) == len;
+}
+
+// Makes the bundled fonts known to fontconfig, which reads fonts from
+// files only: they are unpacked into the cache folder once. Without a
+// folder to write to, Pango falls back to the desktop's fonts.
+void load_fonts() {
+    const auto cache = cache_dir();
+    if (!cache) {
+        return;
+    }
+    const fs::path dir = *cache / FONT_DIR;
+    std::error_code e;
+    fs::create_directories(dir, e);
+    for (const auto& [name, data] : ::fonts::FILES) {
+        const fs::path path = dir / name;
+        // A file of another size is from another version.
+        const bool fresh = has_size(path, data.size());
+        const std::string_view bytes(reinterpret_cast<const char*>(data.data()), data.size());
+        if (!fresh && sys::write_file(path, bytes)) {
+            continue;
+        }
+        // Rust `CString::new` refuses an inner NUL.
+        if (path.native().find('\0') != std::string::npos) {
+            continue;
+        }
+        // A NUL-terminated path; fontconfig copies it; a null config is the current one.
+        FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(path.c_str()));
+    }
+}
 
 struct Channels {
     double r, g, b, a;
@@ -90,11 +148,21 @@ struct Gfx::Impl {
     PangoContext* text = nullptr;
     float width = 0.0f;
     float height = 0.0f;
-    // Desktop UI font family, read once.
-    std::optional<std::string> family;
+    // Surface of an off-window frame (`begin_offscreen`); owned reference.
+    cairo_surface_t* memory = nullptr;
+    // Pixels of the last off-window frame.
+    std::vector<uint8_t> pixels;
 
     ~Impl() {
         end();
+        drop_memory();
+    }
+
+    void drop_memory() {
+        if (memory != nullptr) {
+            cairo_surface_destroy(memory);
+            memory = nullptr;
+        }
     }
 
     void end() {
@@ -128,33 +196,19 @@ struct Gfx::Impl {
         return out;
     }
 
-    // Family of the desktop UI font (`gtk-font-name`, e.g. "Ubuntu 11").
-    std::string font_family() {
-        if (family) {
-            return *family;
-        }
-        std::optional<std::string> found;
-        if (GtkSettings* s = gtk_settings_get_default()) {
-            gchar* name = nullptr;
-            g_object_get(s, "gtk-font-name", &name, nullptr);
-            if (name != nullptr) {
-                PangoFontDescription* fd = pango_font_description_from_string(name);
-                const char* f = pango_font_description_get_family(fd);
-                if (f != nullptr && *f != '\0') {
-                    found = std::string(f);
-                }
-                pango_font_description_free(fd);
-                g_free(name);
-            }
-        }
-        family = found.value_or(std::string(FALLBACK_FAMILY));
-        return *family;
-    }
-
     // New description; the caller frees it.
     PangoFontDescription* font(Size size, Weight weight) {
         PangoFontDescription* fd = pango_font_description_new();
-        pango_font_description_set_family(fd, font_family().c_str());
+        std::string_view family = ::fonts::UI_FAMILY;
+        switch (::gfx::size::face(size)) {
+        case Face::Ui:
+            family = ::fonts::UI_FAMILY;
+            break;
+        case Face::Mono:
+            family = ::fonts::MONO_FAMILY;
+            break;
+        }
+        pango_font_description_set_family(fd, std::string(family).c_str());
         // Absolute: the type ramp is in DIPs, independent of font DPI.
         pango_font_description_set_absolute_size(fd, static_cast<double>(::gfx::size::px(size)) * PANGO_SCALE);
         PangoWeight w = PANGO_WEIGHT_NORMAL;
@@ -162,11 +216,12 @@ struct Gfx::Impl {
         case Weight::Normal:
             w = PANGO_WEIGHT_NORMAL;
             break;
-        case Weight::Semibold:
-            w = PANGO_WEIGHT_SEMIBOLD;
+        case Weight::Medium:
+            w = PANGO_WEIGHT_MEDIUM;
             break;
+        case Weight::Semibold:
         case Weight::Bold:
-            w = PANGO_WEIGHT_BOLD;
+            w = PANGO_WEIGHT_SEMIBOLD;
             break;
         }
         pango_font_description_set_weight(fd, w);
@@ -180,7 +235,62 @@ Gfx& Gfx::operator=(Gfx&&) noexcept = default;
 Gfx::~Gfx() = default;
 
 Gfx Gfx::new_() {
+    // Before the first text layout: Pango lists fonts once.
+    load_fonts();
     return Gfx(std::make_unique<Impl>());
+}
+
+std::optional<Gfx> Gfx::offscreen() {
+    return Gfx::new_();
+}
+
+bool Gfx::begin_offscreen(uint32_t w, uint32_t h, float scale) {
+    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, static_cast<int>(w), static_cast<int>(h));
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    cairo_t* cr = cairo_create(surface);
+    if (cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
+        cairo_destroy(cr);
+        cairo_surface_destroy(surface);
+        return false;
+    }
+    cairo_scale(cr, scale, scale);
+    begin(cr, static_cast<float>(w) / scale, static_cast<float>(h) / scale);
+    // `begin` keeps its own reference.
+    cairo_destroy(cr);
+    impl_->drop_memory();
+    impl_->memory = surface;
+    return true;
+}
+
+std::optional<std::span<const uint8_t>> Gfx::end_offscreen() {
+    // The context goes first: the pixels are read through the only
+    // reference to the surface.
+    end();
+    cairo_surface_t* surface = std::exchange(impl_->memory, nullptr);
+    if (surface == nullptr) {
+        return std::nullopt;
+    }
+    cairo_surface_flush(surface);
+    const size_t stride = static_cast<size_t>(cairo_image_surface_get_stride(surface));
+    const size_t w = static_cast<size_t>(cairo_image_surface_get_width(surface));
+    const size_t h = static_cast<size_t>(cairo_image_surface_get_height(surface));
+    const unsigned char* data = cairo_image_surface_get_data(surface);
+    if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS || data == nullptr) {
+        cairo_surface_destroy(surface);
+        return std::nullopt;
+    }
+
+    // A row may be padded; the caller gets rows of exactly `w` pixels.
+    impl_->pixels.clear();
+    for (size_t y = 0; y < h; y++) {
+        const unsigned char* row = data + y * stride;
+        impl_->pixels.insert(impl_->pixels.end(), row, row + w * PIXEL_BYTES);
+    }
+    cairo_surface_destroy(surface);
+    return std::span<const uint8_t>(impl_->pixels);
 }
 
 void Gfx::begin(cairo_t* cr, float w, float h) {
@@ -195,9 +305,8 @@ void Gfx::end() {
     impl_->end();
 }
 
-void Gfx::release() {
-    impl_->family = std::nullopt;
-}
+// Nothing to free between frames: the context is per frame.
+void Gfx::release() {}
 
 void Gfx::clear(Color c) const {
     cairo_t* cr = impl_->set_fill(c);
@@ -294,7 +403,7 @@ void Gfx::text(std::string_view s, Rect r, Size size, Weight weight, Align align
     pango_layout_set_font_description(layout, font);
     pango_font_description_free(font);
     pango_layout_set_width(layout, units(maxf(r.w, 0.0f)));
-    if (::gfx::size::tracking(size) > 0.0f) {
+    if (::gfx::size::tracking(size) != 0.0f) {
         PangoAttrList* attrs = pango_attr_list_new();
         pango_attr_list_insert(attrs, pango_attr_letter_spacing_new(units(::gfx::size::tracking(size))));
         pango_layout_set_attributes(layout, attrs);

@@ -4,7 +4,8 @@
 //
 //   libayatana-appindicator3.so.1 (or libappindicator3.so.1)
 //     icon  = $XDG_RUNTIME_DIR/whisker-tray/whisker-<level>.png (theme path + name)
-//     menu  = Open / About / — / Quit (any click opens it; middle click = Open)
+//     menu  = Open / About / Profile ▸ / — / Quit (any click opens it;
+//             middle click = Open; "Profile" only while there are profiles)
 //     title = tooltip text (hosts show it where they have no tooltip)
 #include <dlfcn.h>
 #include <gtk/gtk.h>
@@ -13,7 +14,7 @@
 #include <cstring>
 
 #include "i18n.hpp"
-#include "main.hpp"
+#include "whisker.hpp"
 #include "platform/linux/internal.hpp"
 
 namespace platform::tray {
@@ -60,6 +61,11 @@ struct Item {
     void* indicator;
     // Owned reference (the menu holds its items).
     GtkWidget* menu;
+    // "Profile" and its list, refilled by `set_profiles`.
+    GtkWidget* profile;
+    GtkWidget* profile_list;
+    // Names and active index the list shows; `None` = fill it again.
+    std::optional<std::pair<std::vector<std::string>, size_t>> listed;
     void (*on)(TrayAction);
     // Icon name shown now; a new level gets a new name (hosts cache by name).
     std::optional<std::string> shown;
@@ -112,16 +118,32 @@ void fire(TrayAction a) {
     on(a);
 }
 
+// Rust `fn() -> TrayAction`: the action a menu row fires.
+using ActionFn = TrayAction (*)();
+
 void on_activate(GtkMenuItem*, gpointer action) {
-    fire(static_cast<TrayAction>(GPOINTER_TO_INT(action)));
+    fire(reinterpret_cast<ActionFn>(action)());
 }
 
-GtkWidget* menu_item(GtkWidget* menu, std::string_view title, TrayAction action) {
+GtkWidget* menu_item(GtkWidget* menu, std::string_view title, ActionFn action) {
     const std::string label(title);
     GtkWidget* item = gtk_menu_item_new_with_label(label.c_str());
-    g_signal_connect(item, "activate", G_CALLBACK(on_activate), GINT_TO_POINTER(static_cast<int>(action)));
+    g_signal_connect(item, "activate", G_CALLBACK(on_activate), reinterpret_cast<gpointer>(action));
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     return item;
+}
+
+// A click toggles the row's mark by itself: the list is filled again
+// even when the same profile stays active.
+void pick_profile(size_t i) {
+    if (ITEM) {
+        ITEM->listed = std::nullopt;
+    }
+    fire(TrayAction{::tray::tray_action::Profile{i}});
+}
+
+void on_profile(GtkMenuItem*, gpointer i) {
+    pick_profile(GPOINTER_TO_SIZE(i));
 }
 
 std::optional<fs::path> icon_dir() {
@@ -199,11 +221,18 @@ void add(void (*on)(TrayAction)) {
 
     GtkWidget* menu = gtk_menu_new();
     g_object_ref_sink(menu);
-    GtkWidget* open = menu_item(menu, tr(T::TrayOpen), TrayAction::Open);
-    menu_item(menu, tr(T::About), TrayAction::About);
+    GtkWidget* open = menu_item(menu, tr(T::TrayOpen), [] { return TrayAction{::tray::tray_action::Open{}}; });
+    menu_item(menu, tr(T::About), [] { return TrayAction{::tray::tray_action::About{}}; });
+    const std::string profile_label(tr(T::Profile));
+    GtkWidget* profile = gtk_menu_item_new_with_label(profile_label.c_str());
+    GtkWidget* profile_list = gtk_menu_new();
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(profile), profile_list);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), profile);
     gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-    menu_item(menu, tr(T::TrayQuit), TrayAction::Quit);
+    menu_item(menu, tr(T::TrayQuit), [] { return TrayAction{::tray::tray_action::Quit{}}; });
     gtk_widget_show_all(menu);
+    // Shown with the first profiles.
+    gtk_widget_hide(profile);
 
     // Valid strings; the indicator and menu live for the process.
     void* indicator = api->new_(INDICATOR_ID, "", CATEGORY_STATUS);
@@ -217,7 +246,14 @@ void add(void (*on)(TrayAction)) {
     api->set_secondary(indicator, open);
     api->set_status(indicator, STATUS_ACTIVE);
 
-    ITEM = Item{.api = *api, .indicator = indicator, .menu = menu, .on = on, .shown = std::nullopt};
+    ITEM = Item{.api = *api,
+                .indicator = indicator,
+                .menu = menu,
+                .profile = profile,
+                .profile_list = profile_list,
+                .listed = std::nullopt,
+                .on = on,
+                .shown = std::nullopt};
     update(Level{::tray::level::Offline{}}, APP_NAME);
 }
 
@@ -243,6 +279,37 @@ void update(Level level, std::string_view tip) {
     }
     ITEM->api.set_title(ITEM->indicator, c_tip.c_str());
     ITEM->shown = name;
+}
+
+void set_profiles(std::span<const std::string> names, size_t active) {
+    if (!ITEM) {
+        return;
+    }
+    auto wanted = std::make_optional(std::pair{std::vector<std::string>(names.begin(), names.end()), active});
+    if (ITEM->listed == wanted) {
+        return;
+    }
+    ITEM->listed = std::move(wanted);
+    GtkWidget* item = ITEM->profile;
+    GtkWidget* list = ITEM->profile_list;
+
+    // The list keeps its menu and changes its rows: hosts follow added and
+    // removed rows.
+    GList* old = gtk_container_get_children(GTK_CONTAINER(list));
+    for (GList* l = old; l != nullptr; l = l->next) {
+        gtk_container_remove(GTK_CONTAINER(list), GTK_WIDGET(l->data));
+    }
+    g_list_free(old);
+    for (size_t i = 0; i < names.size(); i++) {
+        GtkWidget* row = gtk_check_menu_item_new_with_label(names[i].c_str());
+        gtk_check_menu_item_set_draw_as_radio(GTK_CHECK_MENU_ITEM(row), TRUE);
+        // Marked before the handler is connected: marking fires it.
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(row), i == active);
+        g_signal_connect(row, "activate", G_CALLBACK(on_profile), GSIZE_TO_POINTER(i));
+        gtk_menu_shell_append(GTK_MENU_SHELL(list), row);
+    }
+    gtk_widget_show_all(list);
+    gtk_widget_set_visible(item, !names.empty());
 }
 
 void remove() {

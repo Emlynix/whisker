@@ -11,7 +11,7 @@
 #include <array>
 
 #include "i18n.hpp"
-#include "main.hpp"
+#include "whisker.hpp"
 #include "platform/linux/internal.hpp"
 #include "platform/platform.hpp"
 #include "store.hpp"

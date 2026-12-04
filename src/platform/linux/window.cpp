@@ -21,13 +21,14 @@
 #include <unordered_set>
 
 #include "i18n.hpp"
-#include "main.hpp"
+#include "whisker.hpp"
 #include "platform/linux/internal.hpp"
 #include "platform/platform.hpp"
 #include "shell.hpp"
 
 namespace platform::window {
 
+using ::shell::FileAsk;
 using ::shell::Hooks;
 using ::shell::KeyEvent;
 using ::shell::Mods;
@@ -390,9 +391,19 @@ gboolean on_motion(GtkWidget*, GdkEventMotion* e, gpointer) {
 
 gboolean on_press(GtkWidget*, GdkEventButton* e, gpointer) {
     // Double-click events repeat a press already delivered.
-    if (e->button == BUTTON_PRIMARY && e->type == GDK_BUTTON_PRESS) {
-        on_down(pos(e->x, e->y));
+    if (e->button != BUTTON_PRIMARY || e->type != GDK_BUTTON_PRESS) {
+        return TRUE;
     }
+    const auto p = pos(e->x, e->y);
+
+    // The empty part of the title bar moves the window.
+    if (!with_shell([&](Shell& s) { return s.pointer.caption_at(p.first, p.second); }).value_or(false)) {
+        on_down(p);
+        return TRUE;
+    }
+    const int x = util::to_int<int32_t>(e->x_root);
+    const int y = util::to_int<int32_t>(e->y_root);
+    with_ui([&](Ui& u) { gtk_window_begin_move_drag(GTK_WINDOW(u.window), static_cast<gint>(e->button), x, y, e->time); });
     return TRUE;
 }
 
@@ -444,7 +455,66 @@ void watch_theme() {
 }
 
 void on_notification_click() {
-    on_tray(TrayAction::Open);
+    on_tray(TrayAction{::tray::tray_action::Open{}});
+}
+
+// The GTK (or desktop portal) file chooser; `None` if it was cancelled.
+std::optional<std::filesystem::path> file_dialog(FileAsk ask, const std::string& title, const std::string& name, const std::string& ext) {
+    const auto window = with_ui([](Ui& u) { return u.window; });
+    if (!window) {
+        return std::nullopt;
+    }
+    GtkFileChooserAction action = GTK_FILE_CHOOSER_ACTION_OPEN;
+    switch (ask) {
+    case FileAsk::Open:
+        action = GTK_FILE_CHOOSER_ACTION_OPEN;
+        break;
+    case FileAsk::Save:
+        action = GTK_FILE_CHOOSER_ACTION_SAVE;
+        break;
+    }
+    GtkFileChooserNative* dialog = gtk_file_chooser_native_new(title.c_str(), GTK_WINDOW(*window), action, nullptr, nullptr);
+    GtkFileChooser* chooser = GTK_FILE_CHOOSER(dialog);
+    GtkFileFilter* filter = gtk_file_filter_new();
+    const std::string pattern = "*." + ext;
+    const std::string filter_name = std::string(APP_NAME) + " (*." + ext + ")";
+    gtk_file_filter_add_pattern(filter, pattern.c_str());
+    gtk_file_filter_set_name(filter, filter_name.c_str());
+    gtk_file_chooser_add_filter(chooser, filter);
+    if (ask == FileAsk::Save) {
+        gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+        gtk_file_chooser_set_current_name(chooser, name.c_str());
+    }
+
+    const bool chosen = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
+    gchar* file = gtk_file_chooser_get_filename(chooser);
+    std::optional<std::filesystem::path> path;
+    if (file != nullptr && chosen) {
+        path = std::filesystem::path(file);
+    }
+    g_free(file);
+    gtk_native_dialog_destroy(GTK_NATIVE_DIALOG(dialog));
+    g_object_unref(dialog);
+    return path;
+}
+
+// One `ask_file` request, waiting for the main loop's idle turn.
+struct FileRequest {
+    FileAsk ask;
+    std::string title;
+    std::string name;
+    std::string ext;
+    util::MoveFn<void(std::optional<std::filesystem::path>)> done;
+};
+
+gboolean run_file_request(gpointer data) {
+    auto* r = static_cast<FileRequest*>(data);
+    r->done(file_dialog(r->ask, r->title, r->name, r->ext));
+    return G_SOURCE_REMOVE;
+}
+
+void drop_file_request(gpointer data) {
+    delete static_cast<FileRequest*>(data);
 }
 
 } // namespace
@@ -462,6 +532,18 @@ void show() {
         gtk_widget_show_all(u.window);
         gtk_window_present(GTK_WINDOW(u.window));
     });
+}
+
+bool is_active() {
+    return with_ui([](Ui& u) { return gtk_window_is_active(GTK_WINDOW(u.window)) != FALSE; }).value_or(false);
+}
+
+void minimize() {
+    with_ui([](Ui& u) { gtk_window_iconify(GTK_WINDOW(u.window)); });
+}
+
+void close() {
+    hide();
 }
 
 void quit() {
@@ -530,8 +612,35 @@ bool set_clipboard(std::string_view text) {
     return true;
 }
 
+std::optional<std::string> clipboard_text(size_t limit) {
+    gchar* raw = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+    if (raw == nullptr) {
+        return std::nullopt;
+    }
+    const std::string_view text(raw);
+
+    // The first `limit` characters (GTK hands out UTF-8).
+    size_t end = 0;
+    for (size_t n = 0; n < limit && end < text.size(); n++) {
+        utf8::next(text, end);
+    }
+    std::string out(text.substr(0, end));
+    g_free(raw);
+    return out;
+}
+
 void set_tray(Level level, std::string_view tip) {
     tray::update(level, tip);
+}
+
+void set_tray_profiles(std::span<const std::string> names, size_t active) {
+    tray::set_profiles(names, active);
+}
+
+void ask_file(FileAsk ask, std::string_view title, std::string_view name, std::string_view ext,
+              util::MoveFn<void(std::optional<std::filesystem::path>)> done) {
+    auto* r = new FileRequest{.ask = ask, .title = std::string(title), .name = std::string(name), .ext = std::string(ext), .done = std::move(done)};
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, run_file_request, r, drop_file_request);
 }
 
 void notify(std::string_view title, std::string_view text) {
@@ -562,10 +671,8 @@ bool create(std::string_view title, float w, float h, Hooks hooks) {
     }
 
     GtkWidget* window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    GtkWidget* header = gtk_header_bar_new();
-    gtk_header_bar_set_title(GTK_HEADER_BAR(header), c_title.c_str());
-    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
-    gtk_window_set_titlebar(GTK_WINDOW(window), header);
+    // The app draws its own title bar.
+    gtk_window_set_decorated(GTK_WINDOW(window), FALSE);
     gtk_window_set_title(GTK_WINDOW(window), c_title.c_str());
     gtk_window_set_resizable(GTK_WINDOW(window), FALSE);
     gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);

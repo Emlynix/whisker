@@ -45,6 +45,13 @@ constexpr mode_t NEW_FILE_MODE = 0666;
 // Mode of a private file (`write_private`).
 constexpr mode_t OWNER_RW = 0600;
 constexpr size_t READ_CHUNK = 64 * 1024;
+// X11 property with the process id of a window's program.
+constexpr const char* WM_PID = "_NET_WM_PID";
+constexpr const char* CARDINAL = "CARDINAL";
+// Bits of one item of a CARDINAL property.
+constexpr gint PID_FORMAT = 32;
+// Window-system name in the type of an X11 `GdkDisplay`.
+constexpr std::string_view X11 = "X11";
 
 // GTK initialised (any thread) / on this thread: Rust `gtk::rt`.
 std::atomic<bool> gtk_initialized{false};
@@ -500,6 +507,61 @@ bool open_url(std::string_view url) {
     return !sys::spawn_args(fs::path(XDG_OPEN), args, sys::Stdio::Null);
 }
 
+std::optional<std::string> foreground_app() {
+    // GDK belongs to the GTK thread (gtk-rs asserts it).
+    if (!sys::gtk_main_thread()) {
+        return std::nullopt;
+    }
+    GdkScreen* screen = gdk_screen_get_default();
+    if (screen == nullptr) {
+        return std::nullopt;
+    }
+    // A live screen; the call returns a new reference or NULL.
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    GdkWindow* window = gdk_screen_get_active_window(screen);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    if (window == nullptr) {
+        return std::nullopt;
+    }
+
+    // A format-32 property comes as C longs.
+    constexpr size_t LONG = sizeof(long);
+    GdkAtom actual = nullptr;
+    gint format = 0;
+    gint length = 0;
+    guchar* data = nullptr;
+    const gboolean found = gdk_property_get(window, gdk_atom_intern(WM_PID, FALSE), gdk_atom_intern(CARDINAL, FALSE), 0, LONG, FALSE, &actual,
+                                            &format, &length, &data);
+    g_object_unref(window);
+    std::optional<long> pid;
+    if (found && data != nullptr && length >= 0 && static_cast<size_t>(length) >= LONG) {
+        long v = 0;
+        std::memcpy(&v, data, LONG);
+        pid = v;
+    }
+    g_free(data);
+
+    // Any program may set the property: only a plain process id is used.
+    if (!pid || format != PID_FORMAT || *pid <= 0) {
+        return std::nullopt;
+    }
+    std::error_code e;
+    const fs::path exe = fs::read_symlink(util::format("/proc/%ld/exe", *pid), e);
+    if (e || !exe.has_filename()) {
+        return std::nullopt;
+    }
+    return utf8::encode(utf8::chars(exe.filename().native()));
+}
+
+bool foreground_known() {
+    // GDK may be asked only once GTK runs (it does not in unit tests).
+    if (!sys::gtk_main_thread()) {
+        return false;
+    }
+    GdkDisplay* d = gdk_display_get_default();
+    return d != nullptr && std::string_view(G_OBJECT_TYPE_NAME(d)).find(X11) != std::string_view::npos;
+}
+
 std::string os_version() {
     std::string distro = "Linux";
     if (const auto t = sys::read_text(OS_RELEASE)) {
@@ -567,9 +629,24 @@ std::vector<std::string> args(int argc, char** argv) {
 }
 
 // Rust's runtime sets SIGPIPE to ignored before `main`; the backend relies
-// on it (sockets, pipes to child processes).
+// on it (sockets, pipes to child processes). It also gives the main thread
+// an alternate signal stack, which `crash` relies on to log a stack
+// overflow (`SA_ONSTACK`).
 void init_runtime() {
     ::signal(SIGPIPE, SIG_IGN);
+
+    stack_t old{};
+    if (::sigaltstack(nullptr, &old) != 0 || (old.ss_flags & SS_DISABLE) == 0) {
+        return;
+    }
+    // Kept for the whole process.
+    const size_t size = static_cast<size_t>(SIGSTKSZ);
+    void* stack = std::malloc(size);
+    if (stack == nullptr) {
+        return;
+    }
+    const stack_t alt{.ss_sp = stack, .ss_flags = 0, .ss_size = size};
+    ::sigaltstack(&alt, nullptr);
 }
 
 } // namespace platform

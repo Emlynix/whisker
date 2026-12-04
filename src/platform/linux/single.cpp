@@ -207,9 +207,14 @@ void listen(std::function<void()> on_show, std::function<void()> on_quit) {
     std::thread t([fd = listener.release(), on_show = std::move(on_show), on_quit = std::move(on_quit)] {
         pthread_setname_np(pthread_self(), THREAD_NAME);
         while (true) {
-            // Rust `incoming().flatten()`: a failed accept is skipped.
             const Fd s(::accept4(fd, nullptr, nullptr, SOCK_CLOEXEC));
+            // Rust's `accept` retries an interrupted call by itself.
+            if (s.fd < 0 && errno == EINTR) {
+                continue;
+            }
+            // A lasting error (no file descriptors left) must not spin a core.
             if (s.fd < 0) {
+                std::this_thread::sleep_for(RETRY_GAP);
                 continue;
             }
             // A client that never writes must not block the next one.

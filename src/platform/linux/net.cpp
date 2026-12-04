@@ -1,4 +1,4 @@
-// HTTPS GET via `/usr/bin/curl` with fixed arguments, no shell: HTTPS
+// HTTPS GET and POST via `/usr/bin/curl` with fixed arguments, no shell: HTTPS
 // only, no redirects followed, `~/.curlrc` ignored (`-q`), system
 // certificate store. The status and `Location` come after the body.
 #include <fcntl.h>
@@ -29,6 +29,14 @@ constexpr size_t TRAILER_MAX = 16 * 1024;
 // curl exit code: `--max-filesize` exceeded.
 constexpr int CURL_TOO_LARGE = 63;
 constexpr size_t READ_CHUNK = 64 * 1024;
+// POST: the body comes on stdin; its `Content-Type` header follows.
+constexpr std::array<std::string_view, 3> POST_ARGS = {"--data-binary", "@-", "--header"};
+
+// A POST body and its kind.
+struct Body {
+    std::span<const uint8_t> bytes;
+    Content content;
+};
 
 // `body \n 302 \n https://…` -> reply; status 000 (no response) is `None`.
 std::optional<Reply> split_trailer(std::vector<uint8_t> out) {
@@ -64,16 +72,31 @@ std::optional<Reply> split_trailer(std::vector<uint8_t> out) {
     return Reply{.status = *status, .location = std::move(location), .body = std::move(out)};
 }
 
-// Running curl: its pid and the read end of its stdout.
+// Running curl: its pid, the read end of its stdout and the write end
+// of its stdin (-1 when stdin is null).
 struct Child {
     pid_t pid = 0;
     int out = -1;
+    int in = -1;
 };
 
-// Rust `Command::new(CURL).args(args)` with stdin and stderr null, stdout piped.
-std::optional<Child> start(std::span<const std::string> args) {
+// Where curl's stdin comes from.
+enum class Input {
+    Null,
+    Piped,
+};
+
+// Rust `Command::new(CURL).args(args)` with stderr null, stdout piped and
+// stdin null or piped.
+std::optional<Child> start(std::span<const std::string> args, Input input) {
     int pipe[2];
     if (::pipe2(pipe, O_CLOEXEC) != 0) {
+        return std::nullopt;
+    }
+    int in_pipe[2] = {-1, -1};
+    if (input == Input::Piped && ::pipe2(in_pipe, O_CLOEXEC) != 0) {
+        ::close(pipe[0]);
+        ::close(pipe[1]);
         return std::nullopt;
     }
     std::vector<char*> argv;
@@ -97,7 +120,11 @@ std::optional<Child> start(std::span<const std::string> args) {
 
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    if (input == Input::Piped) {
+        posix_spawn_file_actions_adddup2(&actions, in_pipe[0], STDIN_FILENO);
+    } else {
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    }
     posix_spawn_file_actions_adddup2(&actions, pipe[1], STDOUT_FILENO);
     posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
 
@@ -106,11 +133,31 @@ std::optional<Child> start(std::span<const std::string> args) {
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
     ::close(pipe[1]);
+    if (in_pipe[0] >= 0) {
+        ::close(in_pipe[0]);
+    }
     if (r != 0) {
         ::close(pipe[0]);
+        if (in_pipe[1] >= 0) {
+            ::close(in_pipe[1]);
+        }
         return std::nullopt;
     }
-    return Child{pid, pipe[0]};
+    return Child{.pid = pid, .out = pipe[0], .in = in_pipe[1]};
+}
+
+// Rust `stdin.write_all(b)`: errors ignored by the caller.
+void write_all(int fd, std::span<const uint8_t> bytes) {
+    while (!bytes.empty()) {
+        const ssize_t n = ::write(fd, bytes.data(), bytes.size());
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return;
+        }
+        bytes = bytes.subspan(static_cast<size_t>(n));
+    }
 }
 
 // Rust `child.wait()`: the exit status, `EINTR` retried.
@@ -144,26 +191,34 @@ bool read_capped(int fd, uint64_t cap, std::vector<uint8_t>& out) {
     return true;
 }
 
-} // namespace
-
-std::expected<Reply, NetError> get(const Fetch& req) {
+// One request; with a body it is a POST of plain text.
+std::expected<Reply, NetError> send(const Fetch& req, std::optional<Body> body) {
     const std::string url = "https://" + std::string(req.host) + std::string(req.path);
     const std::string secs = std::to_string(std::max<int64_t>(req.timeout.count() / 1000, 1));
     const std::string limit = std::to_string(req.limit);
     // `-q` must come first to skip ~/.curlrc.
-    const std::array<std::string, 16> args = {
+    std::vector<std::string> args = {
         "-q", "--silent", "--globoff", "--proto", "=https", "--max-redirs", "0", "--max-time", secs, "--max-filesize", limit,
         "--user-agent", std::string(req.agent), "--write-out", TRAILER, url,
     };
+    if (body) {
+        args.insert(args.end(), POST_ARGS.begin(), POST_ARGS.end());
+        args.emplace_back(content::header(body->content));
+    }
     // Rust refuses arguments with a NUL byte.
     for (const std::string& a : args) {
         if (a.find('\0') != std::string::npos) {
             return std::unexpected(NetError::Failed);
         }
     }
-    const auto child = start(args);
+    const auto child = start(args, body ? Input::Piped : Input::Null);
     if (!child) {
         return std::unexpected(NetError::Failed);
+    }
+    // curl reads the whole body before it connects; closing stdin ends it.
+    if (child->in >= 0) {
+        write_all(child->in, body->bytes);
+        ::close(child->in);
     }
 
     // Bounded read: a body without a length could otherwise grow forever.
@@ -195,6 +250,20 @@ std::expected<Reply, NetError> get(const Fetch& req) {
         return std::unexpected(NetError::TooLarge);
     }
     return std::move(*reply);
+}
+
+} // namespace
+
+std::expected<Reply, NetError> get(const Fetch& req) {
+    return send(req, std::nullopt);
+}
+
+std::expected<Reply, NetError> post(const Fetch& req, std::span<const uint8_t> body) {
+    return send(req, Body{.bytes = body, .content = Content::Text});
+}
+
+std::expected<Reply, NetError> post_as(const Fetch& req, std::span<const uint8_t> body, Content content) {
+    return send(req, Body{.bytes = body, .content = content});
 }
 
 } // namespace platform::net

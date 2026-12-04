@@ -11,7 +11,7 @@
 #include <memory>
 #include <string>
 
-#include "main.hpp"
+#include "whisker.hpp"
 #include "platform/linux/internal.hpp"
 
 namespace platform::bus {
