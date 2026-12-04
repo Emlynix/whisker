@@ -20,10 +20,14 @@
 
 #include "app/internal.hpp"
 #include "app/report.hpp"
+#include "app/watch.hpp"
+#include "edition.hpp"
+#include "feedback.hpp"
 #include "keys.hpp"
-#include "main.hpp"
+#include "log.hpp"
 #include "theme.hpp"
 #include "util.hpp"
+#include "whisker.hpp"
 
 namespace app {
 
@@ -69,6 +73,7 @@ using ::shell::Mods;
 using ::shell::Phase;
 using ::stats::Period;
 using ::store::AppConfig;
+using ::store::KnownMouse;
 using ::tray::Level;
 using ::tray::TrayAction;
 using ::view::Act;
@@ -93,8 +98,10 @@ using ::view::Page;
 using ::view::Pane;
 using ::view::PickRow;
 using ::view::Picker;
+using ::view::ReportKind;
 using ::view::ReportStep;
 using ::view::ReportView;
+using ::view::Sending;
 using ::view::StageView;
 using ::view::Toast;
 using ::view::UpdateView;
@@ -116,6 +123,11 @@ constexpr size_t TIMER_FADE = 4;
 constexpr size_t TIMER_PULSE = 5;
 constexpr size_t TIMER_SCAN = 6;
 constexpr size_t TIMER_UPDATE = 7;
+// Subtle animations: only while the window is shown.
+constexpr size_t TIMER_FX = 8;
+// Five frames a second are plenty for a mark that breathes in 2.4 s.
+constexpr uint32_t FX_TICK_MS = 200;
+constexpr std::chrono::milliseconds STATUS_PULSE{2400};
 // How often connected mice are listed to notice a new one.
 constexpr uint32_t SCAN_MS = 4000;
 // Longest wait at exit for the mouse to take back changed settings.
@@ -211,24 +223,6 @@ std::string display(const std::filesystem::path& p) {
     return std::string(s.begin(), s.end());
 }
 
-// Rust `str::lines()`: no trailing empty line, `\r\n` counts as one break.
-std::vector<std::string> lines_of(std::string_view text) {
-    std::vector<std::string> out;
-    for (std::string_view l : util::split(text, '\n')) {
-        if (l.ends_with('\r')) {
-            l.remove_suffix(1);
-        }
-        out.emplace_back(l);
-    }
-    if (!text.empty() && text.back() == '\n') {
-        out.pop_back();
-    }
-    if (text.empty()) {
-        out.clear();
-    }
-    return out;
-}
-
 // Rust `items.join(sep)`.
 template <class R>
 std::string join(const R& items, std::string_view sep) {
@@ -281,6 +275,8 @@ private:
 enum class Resend {
     Buttons,
     Macros,
+    // Another profile is the working one.
+    Layout,
 };
 
 enum class Layout {
@@ -303,6 +299,26 @@ size_t rate_index(PollingRate r) {
     return rate_position(r).value_or(0);
 }
 
+// Debug builds in demo mode: sample programs for the "choose app" list.
+std::vector<std::string> demo_apps() {
+    if (!::platform::demo()) {
+        return {};
+    }
+    return {"game.exe", "blender.exe", "firefox.exe"};
+}
+
+Caps caps_of(DeviceId device);
+
+// Makes the chosen mouse's active profile the working one. Only a model
+// with button settings has profiles; for any other the layout stays.
+void bind_profiles(AppConfig& cfg) {
+    if (!cfg.device || !caps_of(*cfg.device).buttons) {
+        return;
+    }
+    const std::string device = *cfg.device;
+    cfg.use_device(device);
+}
+
 // Applies the configured theme and language to the UI.
 void apply_look(const AppConfig& cfg) {
     ::theme::apply(cfg.theme);
@@ -319,6 +335,24 @@ Caps caps_of(DeviceId device) {
     }
     const Model* m = ::devices::by_id(*device);
     return m != nullptr ? m->caps : CAPS_NONE;
+}
+
+// Where the chosen mouse has its buttons; the usual layout for an entry
+// that is not one model.
+::devices::Layout layout_of(DeviceId device) {
+#ifndef NDEBUG
+    // Debug builds: WHISKER_LAYOUT="left 4, top 2, sniper" draws any mouse.
+    if (const char* text = std::getenv("WHISKER_LAYOUT")) {
+        if (const std::optional<::devices::Layout> l = ::devices::parse_layout(text)) {
+            return *l;
+        }
+    }
+#endif
+    const Model* model = device ? ::devices::by_id(*device) : &::devices::default_model();
+    if (model == nullptr || !model->layout) {
+        return ::devices::layout::GENERIC;
+    }
+    return *model->layout;
 }
 
 // Catalogue caps cut down to what the opened mouse reports: a
@@ -613,8 +647,17 @@ Detect detect_state(std::span<const DeviceInfo> mice, DeviceId device, std::opti
              .pane = Pane::Models,
              .brand_top = 0,
              .model_top = 0,
-             .keys = false};
+             .keys = false,
+             .refetching = false};
     reveal(d);
+    return d;
+}
+
+// The dialog while the first list of mice is still being read on its
+// thread: no detected rows and nothing to pick.
+Detect searching_state(DeviceId device) {
+    Detect d = detect_state({}, device, std::nullopt, "");
+    d.step = DetectStep::Searching;
     return d;
 }
 
@@ -677,9 +720,75 @@ bool step_back(Detect& d) {
     return true;
 }
 
-// Arrow keys in the dialog. Step 1: Up/Down move among the detected
-// mice. Step 2: Up/Down move in the list, Left/Right (and Tab) switch lists.
+// Row of the detected mouse `usb` in a rebuilt dialog; none if unplugged.
+std::optional<size_t> found_at(const Detect& d, std::pair<uint16_t, uint16_t> usb) {
+    const auto it = std::ranges::find_if(d.found, [&](const Found& f) { return f.usb == usb; });
+    if (it == d.found.end()) {
+        return std::nullopt;
+    }
+    return static_cast<size_t>(it - d.found.begin());
+}
+
+// A scan found other mice while the dialog is open: its rows and
+// preselection replace the old ones (`..` arguments as in `detect_state`),
+// but the step, the pane, the scroll and the mouse picked stay as they
+// were. A dialog that had shown no mouse yet – still looking for mice, or
+// opened with none found – becomes the fresh one.
+//
+//   old rows  ->  new rows      step 1: pick (by VID:PID) -> same row
+//                               step 2: brand, model, tops, pane -> kept
+void merge_detect(Detect& d, std::span<const DeviceInfo> mice, DeviceId device, std::optional<std::pair<uint16_t, uint16_t>> usb,
+                  std::string_view reported) {
+    const auto usb_of = [&](std::optional<size_t> row) -> std::optional<std::pair<uint16_t, uint16_t>> {
+        if (!row || *row >= d.found.size()) {
+            return std::nullopt;
+        }
+        return d.found[*row].usb;
+    };
+    const auto pick = usb_of(d.chip);
+    const auto keep = usb_of(d.kept);
+    const DetectStep old_step = d.step;
+    const Pane pane = d.pane;
+    const size_t brand = d.brand, model = d.model, brand_top = d.brand_top, model_top = d.model_top;
+    const bool shown = !d.found.empty();
+    d = detect_state(mice, device, usb, reported);
+    // Nothing shown yet: the dialog was still looking for mice or opened
+    // with none found, so it has nothing of its own to keep.
+    if (!shown) {
+        return;
+    }
+    const std::optional<size_t> fresh = d.chip;
+    const std::optional<size_t> chip = pick.and_then([&](auto u) { return found_at(d, u); });
+    const std::optional<size_t> kept = keep.and_then([&](auto u) { return found_at(d, u); });
+    d.chip = chip;
+    d.kept = kept;
+    d.pane = pane;
+    if (old_step == DetectStep::Found) {
+        // Step 1: the model list follows the mouse picked; a pick whose
+        // mouse is gone falls back to what a dialog opened now preselects.
+        if (const std::optional<size_t> i = d.chip ? d.chip : fresh) {
+            pick_found(d, *i);
+        }
+        return;
+    }
+    // Step 2: their browsing of the catalogue, its lists still scrolled to
+    // the same rows, over the new detected mice.
+    d.step = DetectStep::List;
+    d.brand = std::min(brand, util::saturating_sub(d.brands.size(), size_t{1}));
+    d.models = model_rows(d.brand, d.live);
+    d.model = std::min(model, util::saturating_sub(d.models.size(), size_t{1}));
+    d.brand_top = std::min(brand_top, util::saturating_sub(d.brands.size(), size_t{1}));
+    d.model_top = std::min(model_top, util::saturating_sub(d.models.size(), size_t{1}));
+    reveal(d);
+}
+
+// Arrow keys in the dialog; nothing to move while the mice are still being
+// listed. Step 1: Up/Down move among the detected mice. Step 2: Up/Down move
+// in the list, Left/Right (and Tab) switch lists.
 bool detect_key(Detect& d, uint16_t vk) {
+    if (d.step == DetectStep::Searching) {
+        return false;
+    }
     const auto step = [](size_t i, size_t n, bool down) { return down ? std::min(i + 1, util::saturating_sub(n, size_t{1})) : util::saturating_sub(i, size_t{1}); };
     const bool down = vk == VK_DOWN;
     if (d.step == DetectStep::Found) {
@@ -721,8 +830,12 @@ void detect_wheel(Detect& d, Pane pane, int32_t notches) {
 
 using Choice = std::pair<std::string, std::optional<std::pair<uint16_t, uint16_t>>>;
 
-// Model id and detected USB ids "Use" stores; none until step 1 has a pick.
+// Model id and detected USB ids "Use" stores; none while the mice are still
+// being listed, nor on step 1 before a pick.
 std::optional<Choice> detect_choice(const Detect& d) {
+    if (d.step == DetectStep::Searching) {
+        return std::nullopt;
+    }
     if (d.step == DetectStep::Found && !d.chip) {
         return std::nullopt;
     }
@@ -730,7 +843,7 @@ std::optional<Choice> detect_choice(const Detect& d) {
         return std::nullopt;
     }
     std::optional<std::pair<uint16_t, uint16_t>> usb;
-    if (d.chip) {
+    if (d.chip && *d.chip < d.found.size()) {
         usb = d.found[*d.chip].usb;
     }
     return Choice{d.models[d.model].choice, usb};
@@ -787,6 +900,68 @@ const DeviceInfo* new_mouse(std::span<const DeviceInfo> mice, std::span<const st
     return nullptr;
 }
 
+// `"046D:C52B"`, as `mouse_key` starts.
+std::string usb_id(std::pair<uint16_t, uint16_t> usb) {
+    return util::format("%04X:%04X", static_cast<unsigned>(usb.first), static_cast<unsigned>(usb.second));
+}
+
+// Whether the chosen mouse is among the connected ones. A choice made
+// from the lists has no USB ids: any product of its model counts; "other
+// mouse" without ids cannot be told, so it counts as connected.
+bool chosen_connected(std::span<const DeviceInfo> mice, std::string_view device, std::optional<std::pair<uint16_t, uint16_t>> usb) {
+    if (usb) {
+        return std::ranges::any_of(mice, [&](const DeviceInfo& d) { return std::pair{d.vid, d.pid} == *usb; });
+    }
+    if (device == ::store::GENERIC_DEVICE) {
+        return true;
+    }
+    const std::string_view id = ::devices::migrate_id(device);
+    return std::ranges::any_of(mice, [&](const DeviceInfo& d) {
+        const Match found = ::devices::match_device(d);
+        const auto* k = std::get_if<::devices::match::Known>(&found);
+        return k != nullptr && k->_0->id == id;
+    });
+}
+
+// The remembered mouse to switch to by itself, if any:
+//
+//   a remembered mouse was connected since the last scan   -> that one
+//   the chosen mouse is gone and a remembered one is there -> the last used
+//
+// `seen` are the keys of the last scan; `None` at start, when nothing is
+// news. Never the chosen mouse itself, and nothing before the first choice.
+const KnownMouse* remembered(std::span<const DeviceInfo> mice, std::optional<std::span<const std::string>> seen, const AppConfig& cfg) {
+    if (!cfg.device) {
+        return nullptr;
+    }
+    const std::string_view device = *cfg.device;
+    const auto chosen = [&](const KnownMouse& k) { return k.device == device && std::optional(k.usb) == cfg.device_usb; };
+    const auto connected = [&](const KnownMouse& k) {
+        return std::ranges::any_of(mice, [&](const DeviceInfo& d) { return std::pair{d.vid, d.pid} == k.usb; });
+    };
+    std::vector<const KnownMouse*> ready;
+    for (const KnownMouse& k : cfg.known_mice) {
+        if (!chosen(k) && connected(k)) {
+            ready.push_back(&k);
+        }
+    }
+
+    const auto fresh = [&](const KnownMouse* k) {
+        if (!seen) {
+            return false;
+        }
+        const std::string id = usb_id(k->usb);
+        return std::ranges::none_of(*seen, [&](const std::string& key) { return key.starts_with(id); });
+    };
+    if (const auto it = std::ranges::find_if(ready, fresh); it != ready.end()) {
+        return *it;
+    }
+    if (chosen_connected(mice, device, cfg.device_usb)) {
+        return nullptr;
+    }
+    return ready.empty() ? nullptr : ready.front();
+}
+
 // The banner for a catalogue mouse ("Brand Model"); `None` for any other.
 std::optional<Banner> banner_of(const DeviceInfo& d) {
     const Match found = ::devices::match_device(d);
@@ -803,8 +978,9 @@ std::string offer_choice(const DeviceInfo& d) {
     return detected(d).second->id;
 }
 
-// Remembers a "Not now" for this mouse.
+// Remembers a "Not now" for this mouse: it is not switched to either.
 void ignore_mouse(AppConfig& cfg, const DeviceInfo& d) {
+    std::erase_if(cfg.known_mice, [&](const KnownMouse& k) { return k.usb == std::pair{d.vid, d.pid}; });
     std::string key = mouse_key(d);
     if (!contains(cfg.ignored_mice, key)) {
         cfg.ignored_mice.push_back(std::move(key));
@@ -813,9 +989,10 @@ void ignore_mouse(AppConfig& cfg, const DeviceInfo& d) {
 
 // Device to store when the dialog is cancelled. The first-run question
 // settles on "other mouse" so it isn't asked again until "Change mouse";
-// later the current choice stays (`None`).
-std::optional<std::string_view> cancel_choice(DeviceId device) {
-    if (device) {
+// later the current choice stays (`None`). A dialog that was still looking
+// for mice has asked nothing, so it leaves the question to its answer.
+std::optional<std::string_view> cancel_choice(DetectStep step, DeviceId device) {
+    if (step == DetectStep::Searching || device) {
         return std::nullopt;
     }
     return ::store::GENERIC_DEVICE;
@@ -844,11 +1021,15 @@ Resend apply_undo(AppConfig& cfg, Undo u) {
         cfg.buttons = b->buttons;
         return Resend::Buttons;
     }
-    auto& m = util::must(std::get_if<undo::Macro>(&u));
-    if (m.index < cfg.macros.size()) {
-        cfg.macros[m.index] = std::move(m.events);
+    if (auto* m = std::get_if<undo::Macro>(&u)) {
+        if (m->index < cfg.macros.size()) {
+            cfg.macros[m->index] = std::move(m->events);
+        }
+        return Resend::Macros;
     }
-    return Resend::Macros;
+    auto& p = util::must(std::get_if<undo::Profile>(&u));
+    profiles::restore(cfg, p.at, std::move(p.profile));
+    return Resend::Layout;
 }
 
 // Whether a dialog or picker covers the page.
@@ -869,9 +1050,17 @@ Layout store_layout(AppConfig& cfg, std::optional<Undo>& undo, const std::array<
 }
 
 // Another mouse is chosen: an undo for the previous one must not reach it.
-void switch_device(AppConfig& cfg, std::optional<Undo>& undo, std::string choice) {
+// One picked among the connected mice (`usb`) is remembered for the
+// automatic switch, and a former "Not now" for it is over.
+void switch_device(AppConfig& cfg, std::optional<Undo>& undo, std::string choice, std::optional<std::pair<uint16_t, uint16_t>> usb) {
     undo = std::nullopt;
+    if (usb) {
+        cfg.remember_mouse(choice, *usb);
+        const std::string id = usb_id(*usb);
+        std::erase_if(cfg.ignored_mice, [&](const std::string& key) { return key.starts_with(id); });
+    }
     cfg.device = std::move(choice);
+    cfg.device_usb = usb;
 }
 
 // Ctrl+Z: puts back the pending undo; waits while a dialog is open.
@@ -925,7 +1114,7 @@ bool command_key(Mods m) {
     return m.ctrl;
 }
 
-// Ctrl+1..6 opens the nth page of the sidebar, Ctrl+, Settings.
+// Ctrl+1..7 opens the nth page of the sidebar, Ctrl+, Settings.
 std::optional<Page> page_shortcut(uint16_t vk, Mods m, const Caps& caps) {
     if (!command_key(m)) {
         return std::nullopt;
@@ -1078,7 +1267,20 @@ void relabel(View& v, T link, const MouseFacts& facts) {
 
 // Empty wizard view at `step`.
 ReportView report_view(ReportStep step) {
-    return ReportView{.step = step, .rows = {}, .sel = 0, .lines = {}, .top = 0, .note = {}, .can_check = false, .check = std::nullopt};
+    return ReportView{
+        .kind = ReportKind::Mouse,
+        .step = step,
+        .rows = {},
+        .sel = 0,
+        .lines = {},
+        .top = 0,
+        .note = {},
+        .note_bad = false,
+        .sending = Sending::Ready,
+        .sent = std::nullopt,
+        .can_check = false,
+        .check = std::nullopt,
+    };
 }
 
 // "Acme Glide" · "1234:5678 · USB · current".
@@ -1167,6 +1369,28 @@ CheckView check_view(const Verify& v, Check c, std::optional<uint32_t> measured)
     }
     const std::string title = fill(tr(T::CheckOf), {std::to_string(n), std::to_string(total), name});
     return CheckView{.title = title, .question = question, .value = value, .ask = ask};
+}
+
+// "Bluetooth LE · B6:6B:18:D7:1E:00" -> "Bluetooth LE · XX:XX:XX:XX:1E:00";
+// other values unchanged.
+std::string mask_address(std::string_view value) {
+    constexpr size_t PARTS = 6;
+    constexpr size_t KEEP = 2;
+    const size_t space = value.rfind(' ');
+    const std::string_view head = space == std::string_view::npos ? std::string_view() : value.substr(0, space);
+    const std::string_view addr = space == std::string_view::npos ? value : value.substr(space + 1);
+    const std::vector<std::string_view> parts = util::split(addr, ':');
+    const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); };
+    const bool is_mac = parts.size() == PARTS && std::ranges::all_of(parts, [&](std::string_view p) { return p.size() == 2 && std::ranges::all_of(p, hex); });
+    if (!is_mac) {
+        return std::string(value);
+    }
+    std::vector<std::string_view> masked;
+    for (size_t i = 0; i < PARTS; i++) {
+        masked.push_back(i < PARTS - KEEP ? std::string_view("XX") : parts[i]);
+    }
+    const std::string_view sep = head.empty() ? "" : " ";
+    return std::string(head) + std::string(sep) + join(masked, ":");
 }
 
 // Text for "Copy for support": version, OS, the Mouse tab's rows and
@@ -1419,7 +1643,12 @@ View initial_view(const AppConfig& cfg, bool ask_setup) {
         .ask_setup = ask_setup,
         .setup_autostart = true,
         .theme_pick = theme_pick,
+        .fx_texture = cfg.fx_texture,
+        .fx_motion = cfg.fx_motion,
+        .status_pulse = OPAQUE,
+        .tui = cfg.tui,
         .lang_pick = lang_pick,
+        .lang_menu = false,
         .lighting = cfg.lighting,
         .dpi_colors = cfg.dpi_colors,
         .debounce = cfg.debounce,
@@ -1427,12 +1656,19 @@ View initial_view(const AppConfig& cfg, bool ask_setup) {
         .power = cfg.power,
         .buttons = cfg.buttons,
         .macros = cfg.macros,
+        .profiles = {},
+        .profile = cfg.profile,
+        .rename = std::nullopt,
+        .auto_profiles = cfg.auto_profiles,
+        .auto_known = ::platform::foreground_known(),
+        .apps = demo_apps(),
         .picker = std::nullopt,
         .macro_sel = 0,
         .recording = false,
         .delay_mode = ::view::delay_mode::Recorded{},
         .notice = {},
         .caps = caps_of(device),
+        .layout = layout_of(device),
         .device_name = device_name(device),
         .device = DeviceView{},
         .detect = std::nullopt,
@@ -1450,6 +1686,37 @@ View initial_view(const AppConfig& cfg, bool ask_setup) {
         .report = std::nullopt,
         .update = UpdateView::new_(cfg.update_check, updater::install_kind()),
     };
+}
+
+// Names of the `Act` variants in their order, for the log.
+constexpr std::array<std::string_view, std::variant_size_v<Act>> ACT_NAMES = {
+    "Nav", "Activate", "Toggle", "Slider", "StageNudge", "Polling", "Period", "Autostart", "Install", "Uninstall",
+    "SetupAutostart", "SetupInstall", "SetupSkip", "Theme", "Lang", "Effect", "Brightness", "Speed", "Direction",
+    "Steady", "Breath", "DarkMoving", "DpiColor", "Debounce", "Lod", "Sleep", "EditButton", "ResetButtons", "PickTab",
+    "PickAction", "PickMod", "PickCapture", "PickInterval", "PickLoops", "PickMacro", "PickMode", "PickApply",
+    "PickCancel", "MacroSel", "MacroRecord", "MacroClear", "MacroDelay", "Profile", "ProfileNew", "ProfileDuplicate",
+    "ProfileRename", "ProfileDelete", "ProfileExport", "ProfileExportAll", "ProfileImport", "AutoSwitch", "AppChoose",
+    "AppPick", "AppClear", "ChangeMouse", "BasicDpi", "BasicRate", "DetectSel", "DetectBrand", "DetectFound",
+    "DetectUse", "DetectCancel", "DetectBack", "DetectList", "Undo", "About", "CloseDialog", "ToggleTui", "LangMenu",
+    "FxTexture", "FxMotion", "Mock", "Ext", "Caption", "WinMinimize", "WinClose", "ShowLog", "OpenWeb", "Diagnostics",
+    "CopyDiagnostics", "CopyCommand", "AssignMacro", "AssignTo", "BannerSwitch", "BannerDismiss", "ReportOpen",
+    "ReportSel", "ReportRead", "ReportCopy", "ReportSend", "ReportCopyId", "ReportIssue", "ReportCheck", "ReportAnswer",
+    "ReportCancelChecks", "ReportClose", "UpdateShow", "UpdateCheck", "UpdateAuto", "UpdateInstall", "UpdateLater",
+    "UpdateSkip", "UpdatePage",
+};
+
+// Rust `format!("{a:?}")`: the variant's name and, for a variant that
+// carries an index, the index ("Slider(2)").
+std::string act_name(const Act& a) {
+    std::string out(ACT_NAMES[a.index()]);
+    std::visit(
+        [&](const auto& x) {
+            if constexpr (requires { size_t{x.index}; }) {
+                out += "(" + std::to_string(x.index) + ")";
+            }
+        },
+        a);
+    return out;
 }
 
 // ---- window hooks ----------------------------------------------------------
@@ -1529,25 +1796,37 @@ void hook_timer(size_t id) {
             c.scan();
         } else if (id == TIMER_UPDATE) {
             c.auto_check();
+        } else if (id == TIMER_FX) {
+            c.animate();
+        } else if (id == TIMER_APP) {
+            c.watch_app();
         }
     });
 }
 
 void hook_tray(TrayAction a) {
-    switch (a) {
-    case TrayAction::Open:
-        with_ctrl([](Controller& c) { c.show(); });
-        break;
-    case TrayAction::About:
-        with_ctrl([](Controller& c) {
-            c.show();
-            c.on_act(act::About{});
-        });
-        break;
-    case TrayAction::Quit:
-        window::quit();
-        break;
-    }
+    std::visit(util::overloaded{
+                   [](const ::tray::tray_action::Open&) { with_ctrl([](Controller& c) { c.show(); }); },
+                   [](const ::tray::tray_action::About&) {
+                       with_ctrl([](Controller& c) {
+                           c.show();
+                           c.on_act(act::About{});
+                       });
+                   },
+                   [](const ::tray::tray_action::Quit&) { window::quit(); },
+                   [](const ::tray::tray_action::Profile& p) {
+                       const size_t i = p._0;
+                       with_ctrl([i](Controller& c) {
+                           ::log_::log("tray profile %zu", i);
+                           c.end_rename();
+                           c.switch_profile(i);
+                           // The menu's mark follows even when nothing changed.
+                           c.sync_profiles();
+                           window::invalidate();
+                       });
+                   },
+               },
+               static_cast<const TrayAction::variant&>(a));
 }
 
 void hook_hidden() {
@@ -1572,34 +1851,12 @@ void hook_settings() {
 
 } // namespace
 
-// "Bluetooth LE · B6:6B:18:D7:1E:00" -> "Bluetooth LE · XX:XX:XX:XX:1E:00";
-// other values unchanged.
-std::string mask_address(std::string_view value) {
-    constexpr size_t PARTS = 6;
-    constexpr size_t KEEP = 2;
-    const size_t space = value.rfind(' ');
-    const std::string_view head = space == std::string_view::npos ? std::string_view() : value.substr(0, space);
-    const std::string_view addr = space == std::string_view::npos ? value : value.substr(space + 1);
-    const std::vector<std::string_view> parts = util::split(addr, ':');
-    const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); };
-    const bool is_mac = parts.size() == PARTS && std::ranges::all_of(parts, [&](std::string_view p) { return p.size() == 2 && std::ranges::all_of(p, hex); });
-    if (!is_mac) {
-        return std::string(value);
-    }
-    std::vector<std::string_view> masked;
-    for (size_t i = 0; i < PARTS; i++) {
-        masked.push_back(i < PARTS - KEEP ? std::string_view("XX") : parts[i]);
-    }
-    const std::string_view sep = head.empty() ? "" : " ";
-    return std::string(head) + std::string(sep) + join(masked, ":");
-}
-
 // Runs `f` on the UI thread from any thread.
 void post(std::function<void(Controller&)> f) {
     window::post([f = std::move(f)]() { with_ctrl(f); });
 }
 
-void run(StartMode mode) {
+void run(StartMode mode, ::log_::Last last) {
     const Hooks hooks{
         .draw = hook_draw,
         .act = hook_act,
@@ -1617,6 +1874,7 @@ void run(StartMode mode) {
     }
 
     AppConfig cfg = ::store::load_config();
+    bind_profiles(cfg);
     apply_look(cfg);
     const bool first_run = !cfg.setup_asked && !install::is_installed_copy();
     const Target target = target_of(device_id(cfg));
@@ -1628,7 +1886,12 @@ void run(StartMode mode) {
         .cfg = std::move(cfg),
         .stats = ::stats::Stats::start(),
         .mouse = MouseService::start(target, std::move(pick),
-                                     [](Event ev) { post([ev = std::move(ev)](Controller& c) { c.on_mouse(ev); }); }),
+                                     [](Event ev) {
+                                         post([ev = std::move(ev)](Controller& c) {
+                                             c.on_mouse(ev);
+                                             c.publish_live();
+                                         });
+                                     }),
         .status = std::nullopt,
         .link = T::LinkSearching,
         .level = ::tray::level::Offline{},
@@ -1651,11 +1914,18 @@ void run(StartMode mode) {
         .wizard = std::nullopt,
         .restore = std::nullopt,
         .updates = Updates{},
+        .started = std::chrono::steady_clock::now(),
+        .send_seq = 0,
+        .send_busy = false,
+        .asking_file = false,
+        .app_watch = false,
+        .front = std::nullopt,
     };
     CTRL->stats.set_vendor(stats_vendor(device_id(CTRL->cfg)));
     with_ctrl([](Controller& c) {
         c.sync_stages();
         c.refresh_stats();
+        c.sync_profiles();
     });
 
     // Which mice are connected; asks the user on first run.
@@ -1667,19 +1937,28 @@ void run(StartMode mode) {
     if (!::platform::demo()) {
         ::platform::single::listen([] { post([](Controller& c) { c.show(); }); }, [] { window::post(window::quit); });
     }
+    ::edition::with([](::edition::Edition& e) { e.start(); });
     window::set_timer(TIMER_SAVE, SAVE_MS);
     window::set_timer(TIMER_SCAN, SCAN_MS);
     window::set_timer(TIMER_UPDATE, updater::POLL_MS);
     with_ctrl([](Controller& c) { c.auto_check(); });
+    watch::start();
+    // Shown with the window: a start into the tray stays quiet.
+    if (last == ::log_::Last::Crashed) {
+        with_ctrl([](Controller& c) { c.view.dialog = Dialog::Crashed; });
+    }
 
     if (mode == StartMode::Visible || first_run) {
         with_ctrl([](Controller& c) { c.show(); });
     }
     window::run();
+    watch::stop();
+    ::edition::with([](::edition::Edition& e) { e.quit(); });
 
     // Guided checks may have changed a setting: put it back before exit.
     with_ctrl([](Controller& c) {
         c.close_report();
+        c.settle_profile();
         c.mouse.flush(FLUSH_LIMIT);
     });
     with_ctrl([](Controller& c) {
@@ -1693,20 +1972,72 @@ void run(StartMode mode) {
 
 void Controller::show() {
     visible = true;
+    sync_profiles();
     window::show();
     mouse.send(::mouse::command::Visible{true});
     mouse.send(::mouse::command::RefreshNow{});
     refresh_stats();
     window::set_timer(TIMER_REFRESH, REFRESH_MS);
+    sync_fx_timer();
+}
+
+// The animation timer runs only while there is something to animate
+// and someone to see it.
+void Controller::sync_fx_timer() {
+    if (visible && cfg.fx_motion) {
+        window::set_timer(TIMER_FX, FX_TICK_MS);
+        return;
+    }
+    window::kill_timer(TIMER_FX);
+    view.status_pulse = OPAQUE;
+}
+
+// One animation frame: the connection mark breathes. Nothing moves
+// while the window is not the one the user works in.
+void Controller::animate() {
+    constexpr float LOW = 0.35F;
+    if (!window::is_active() || !view.connected) {
+        return;
+    }
+    const float elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - started).count();
+    const float period = std::chrono::duration<float>(STATUS_PULSE).count();
+    const float ratio = elapsed / period;
+    // Rust `f32::fract`.
+    const float phase = ratio - std::trunc(ratio);
+    const float wave = 0.5F + 0.5F * std::cos(phase * 2.0F * std::numbers::pi_v<float>);
+    view.status_pulse = util::to_int<uint8_t>((LOW + (1.0F - LOW) * wave) * static_cast<float>(OPAQUE));
+    window::invalidate();
+}
+
+// Graphical or text mode; remembered like the theme.
+void Controller::toggle_tui() {
+    cfg.tui = !cfg.tui;
+    view.tui = cfg.tui;
+    view.focus = std::nullopt;
+    ::store::save_config(cfg);
+}
+
+void Controller::toggle_fx(Act a) {
+    if (std::holds_alternative<act::FxTexture>(a)) {
+        cfg.fx_texture = !cfg.fx_texture;
+    } else {
+        cfg.fx_motion = !cfg.fx_motion;
+    }
+    view.fx_texture = cfg.fx_texture;
+    view.fx_motion = cfg.fx_motion;
+    ::store::save_config(cfg);
+    sync_fx_timer();
 }
 
 // Hidden window: slow polling, no UI refresh timer.
 void Controller::on_hidden() {
     visible = false;
+    sync_profiles();
     // Checks change settings: never leave them changed out of sight.
     cancel_checks();
     on_focus_lost();
     window::kill_timer(TIMER_REFRESH);
+    window::kill_timer(TIMER_FX);
     mouse.send(::mouse::command::Visible{false});
     if (!removed) {
         stats.save();
@@ -1715,6 +2046,7 @@ void Controller::on_hidden() {
 
 // Keyboard input stops reaching us: end recording and key capture.
 void Controller::on_focus_lost() {
+    end_rename();
     stop_recording();
     if (view.picker) {
         view.picker->capturing = false;
@@ -1724,12 +2056,51 @@ void Controller::on_focus_lost() {
 
 void Controller::on_act(Act a) {
     const auto before = overlay();
+    ::log_::log("act %s", act_name(a).c_str());
+    // A press ends typing a profile name and keeps what was typed;
+    // on "Rename" itself that is all it does.
+    if (end_rename() && std::holds_alternative<act::ProfileRename>(a)) {
+        window::invalidate();
+        return;
+    }
     act(a);
+    // Any other press closes the open language list.
+    if (!std::holds_alternative<act::LangMenu>(a)) {
+        view.lang_menu = false;
+    }
     // Page or dialog changed: the focused element is gone.
     if (std::holds_alternative<act::Nav>(a) || overlay() != before) {
         view.focus = std::nullopt;
     }
+    publish_live();
     window::invalidate();
+}
+
+// Hands the numbers of the mouse to the attached edition.
+void Controller::publish_live() const {
+    if (!::edition::attached()) {
+        return;
+    }
+    const View& v = view;
+    const bool stages = v.caps.dpi == DpiUi::Stages;
+    std::optional<uint32_t> dpi = v.basic.dpi;
+    if (stages) {
+        dpi = v.active < v.stages.size() ? std::optional<uint32_t>(v.stages[v.active].dpi) : std::nullopt;
+    }
+    std::optional<uint32_t> rate_hz;
+    if (v.caps.polling && stages) {
+        rate_hz = v.polling < ::view::RATES.size() ? std::optional<uint32_t>(::view::RATES[v.polling]) : std::nullopt;
+    } else if (v.caps.polling) {
+        rate_hz = v.basic.rate;
+    }
+
+    ::edition::publish(::edition::Slow{
+        .connected = v.connected,
+        .battery = v.connected && v.has_battery ? std::optional<uint8_t>(v.battery) : std::nullopt,
+        .charging = v.charge != Charge::Discharging,
+        .dpi = dpi,
+        .rate_hz = rate_hz,
+    });
 }
 
 // Which dialogs are open, to notice one opening or closing.
@@ -1829,7 +2200,19 @@ void Controller::act(Act a) {
                            macros_changed();
                        }
                    },
-                   [&](const act::ChangeMouse&) { open_detect(::hid_link::list_mice()); },
+                   [&](const act::Profile&) { profile_act(a); },
+                   [&](const act::ProfileNew&) { profile_act(a); },
+                   [&](const act::ProfileDuplicate&) { profile_act(a); },
+                   [&](const act::ProfileRename&) { profile_act(a); },
+                   [&](const act::ProfileDelete&) { profile_act(a); },
+                   [&](const act::ProfileExport&) { profile_act(a); },
+                   [&](const act::ProfileExportAll&) { profile_act(a); },
+                   [&](const act::ProfileImport&) { profile_act(a); },
+                   [&](const act::AutoSwitch&) { profile_act(a); },
+                   [&](const act::AppChoose&) { profile_act(a); },
+                   [&](const act::AppPick&) { profile_act(a); },
+                   [&](const act::AppClear&) { profile_act(a); },
+                   [&](const act::ChangeMouse&) { open_detect_scan(); },
                    [&](const act::BannerSwitch&) { switch_to_offer(); },
                    [&](const act::BannerDismiss&) { ignore_offer(); },
                    [](const act::BasicDpi&) {},
@@ -1851,9 +2234,35 @@ void Controller::act(Act a) {
                        ::store::save_config(cfg);
                    },
                    [&](const act::Undo&) { undo(); },
-                   [&](const act::About&) { view.dialog = Dialog::About; },
+                   [&](const act::About&) {
+                       stop_recording();
+                       view.page = Page::About;
+                   },
                    [&](const act::AssignMacro&) { view.dialog = Dialog::AssignMacro; },
+                   [&](const act::StageNudge& x) {
+                       const size_t i = view.active;
+                       const auto last = static_cast<int64_t>(util::saturating_sub(::protocol::dpi_steps(), size_t{1}));
+                       if (i < cfg.dpi.stages.size()) {
+                           const int64_t at = static_cast<int64_t>(cfg.dpi.stages[i]) + x.step;
+                           set_stage(i, static_cast<size_t>(std::clamp(at, int64_t{0}, last)));
+                       }
+                   },
                    [&](const act::CloseDialog&) { view.dialog = std::nullopt; },
+                   // Moving the window is the platform's business; a mock-up has none.
+                   [](const act::Caption&) {},
+                   [](const act::Mock&) {},
+                   [](const act::Ext& x) {
+                       const uint16_t id = x.id;
+                       ::edition::with([id](::edition::Edition& e) { e.press(id); });
+                   },
+                   [&](const act::FxTexture&) { toggle_fx(a); },
+                   [&](const act::FxMotion&) { toggle_fx(a); },
+                   [&](const act::ToggleTui&) { toggle_tui(); },
+                   [&](const act::LangMenu&) { view.lang_menu = !view.lang_menu; },
+                   [](const act::WinMinimize&) { window::minimize(); },
+                   // Closing hides: the app stays in the tray.
+                   [](const act::WinClose&) { window::close(); },
+                   [&](const act::ShowLog&) { show_log(); },
                    [&](const act::AssignTo& x) { assign_macro(x.index); },
                    [&](const act::OpenWeb& x) {
                        const std::string_view url = x.web == Web::Site ? SITE_URL : REPO_URL;
@@ -1870,6 +2279,8 @@ void Controller::act(Act a) {
                    },
                    [&](const act::ReportRead&) { read_report(); },
                    [&](const act::ReportCopy&) { copy_report(); },
+                   [&](const act::ReportSend&) { send_report(); },
+                   [&](const act::ReportCopyId&) { copy_report_id(); },
                    [&](const act::ReportIssue&) { open_issue(); },
                    [&](const act::ReportCheck&) { start_checks(); },
                    [&](const act::ReportAnswer& x) { answer_check(x.answer); },
@@ -1881,7 +2292,10 @@ void Controller::act(Act a) {
                    [&](const act::UpdateInstall&) { install_update(); },
                    [&](const act::UpdateLater&) { view.dialog = std::nullopt; },
                    [&](const act::UpdateSkip&) { skip_update(); },
-                   [](const act::UpdatePage&) { ::platform::open_url(SITE_URL); },
+                   [](const act::UpdatePage&) {
+                       const std::optional<::edition::Channel> channel = ::edition::channel();
+                       ::platform::open_url(channel ? channel->page : SITE_URL);
+                   },
                },
                a);
 }
@@ -2165,6 +2579,7 @@ void Controller::retarget_bluetooth() {
 void Controller::on_ident(Ident ident_, Ability ability) {
     name_from(ident_);
     view.caps = narrow_caps(caps_of(device_id(cfg)), ability);
+    view.layout = layout_of(device_id(cfg));
     view.basic.values = ability.dpi ? ability.dpi->values() : std::vector<uint32_t>{};
     view.basic.rates = ability.rates;
     view.basic.stages = ability.stages;
@@ -2173,6 +2588,7 @@ void Controller::on_ident(Ident ident_, Ability ability) {
         view.page = Page::Overview;
     }
     ident = std::move(ident_);
+    sync_profiles();
     refresh_device();
 }
 
@@ -2196,6 +2612,10 @@ void Controller::on_mice(std::vector<DeviceInfo> found) {
     }
     seen = std::move(keys);
     mice = found;
+    // The chosen mouse is not there, a remembered one is.
+    if (auto_switch(found, std::nullopt)) {
+        return;
+    }
     retarget_bluetooth();
     refresh_device();
     if (!cfg.device) {
@@ -2207,11 +2627,15 @@ void Controller::on_mice(std::vector<DeviceInfo> found) {
 }
 
 #ifndef NDEBUG
-// Debug builds: `WHISKER_OPEN=detect | detect-pick | detect-list | detect-none`
-// opens the "which mouse" dialog at start with sample mice, `dpi` the
-// DPI page; for screenshots without clicking.
+// Debug builds: `WHISKER_OPEN=detect | detect-pick | detect-list | detect-none
+// | detect-search | detect-refetch` opens the "which mouse" dialog at
+// start with sample mice, `dpi` the DPI page, `log` the diagnostic log,
+// `report` a sample mouse report; for screenshots without clicking.
+// `panic | fault | hang` fail on purpose, to try the crash notes.
 void Controller::debug_open() {
     constexpr const char* OPEN_VAR = "WHISKER_OPEN";
+    // Longer than the watch's limit, so the hang is logged.
+    constexpr std::chrono::seconds HANG{8};
     // Rust `static ONCE: Once`.
     static bool once = false;
     const char* env = std::getenv(OPEN_VAR);
@@ -2219,6 +2643,44 @@ void Controller::debug_open() {
         return;
     }
     const std::string_view what = env;
+    // Rust `ONCE.call_once(f)`.
+    const auto call_once = [&](auto f) {
+        if (!std::exchange(once, true)) {
+            f();
+        }
+    };
+    if (what == "panic") {
+        // Rust `panic!`: the crash handler records the abort.
+        ::log_::log("%s=panic", OPEN_VAR);
+        util::unreachable();
+    } else if (what == "fault") {
+        // None, on purpose: address 8 is never mapped.
+        *reinterpret_cast<volatile uint8_t*>(uintptr_t{8}) = 1;
+    } else if (what == "hang") {
+        call_once([&] { std::this_thread::sleep_for(HANG); });
+    } else if (what == "log") {
+        call_once([&] { on_act(act::ShowLog{}); });
+    } else if (what == "report" || what == "report-sent") {
+        // A mouse report as after reading, with every button offered;
+        // `report-sent` as after sending it.
+        call_once([&] {
+            const std::string_view features =
+                "00:0000, 01:0001, 02:0003, 03:0005, 04:1D4B, 05:0020, 06:1000, 07:1B04, 08:2205, 09:2100, 0A:00C2, 0B:1802, 0C:1803";
+            std::string text = "### Mouse report: sample (1234:5678)\n\n- Whisker on a sample system\n  - features (index:id): " + std::string(features);
+            ReportView r = report_view(ReportStep::Result);
+            r.lines = ::view::report_lines(text);
+            r.can_check = true;
+            if (what == "report-sent") {
+                r.sending = Sending::Done;
+                r.sent = "WR-7K3F9Q";
+                r.note = std::string(tr(T::Copied));
+            }
+            Wizard w{};
+            w.text = std::move(text);
+            wizard = std::move(w);
+            view.report = std::move(r);
+        });
+    }
     if (what == "dpi") {
         on_act(act::Nav{Page::Dpi});
         return;
@@ -2241,25 +2703,31 @@ void Controller::debug_open() {
     if (what == "detect-none") {
         samples.clear();
     }
-    if (once) {
-        return;
-    }
-    once = true;
-    open_detect(samples);
-    if (!view.detect) {
-        return;
-    }
-    if (what == "detect-list") {
-        show_list(*view.detect);
-    } else if (what == "detect-pick") {
-        pick_found(*view.detect, 0);
-    }
+    call_once([&] {
+        if (what == "detect-search") {
+            open_searching();
+            return;
+        }
+        open_detect(samples);
+        if (!view.detect) {
+            return;
+        }
+        if (what == "detect-list") {
+            show_list(*view.detect);
+        } else if (what == "detect-pick") {
+            pick_found(*view.detect, 0);
+        } else if (what == "detect-refetch") {
+            view.detect->refetching = true;
+        }
+    });
 }
 #endif
 
 // ---- new mouse ----
 
 // Lists the connected mice off the UI thread; `on_scan` gets them.
+// Enumeration opens every HID collection, which takes seconds: it is
+// never done on the UI thread, where the window would stop answering.
 void Controller::scan() {
     if (scanning || removed) {
         return;
@@ -2271,8 +2739,9 @@ void Controller::scan() {
     }).detach();
 }
 
-// Offers a catalogue mouse connected since the last scan; drops the
-// banner when its mouse is unplugged again.
+// Keeps the mouse list the controller works from: offers a catalogue
+// mouse connected since the last scan, drops the banner when its mouse
+// is unplugged again, and re-fills an open detect dialog.
 void Controller::on_scan(std::vector<DeviceInfo> found) {
     scanning = false;
     std::vector<std::string> keys;
@@ -2282,8 +2751,19 @@ void Controller::on_scan(std::vector<DeviceInfo> found) {
     if (offer && !contains(keys, mouse_key(*offer))) {
         close_offer();
     }
+    // A dialog waiting for an answer – still looking for mice, or showing
+    // the last list while a scan runs – takes it even when the list is
+    // the same as the one it opened with.
+    const bool waiting = view.detect && (view.detect->refetching || view.detect->step == DetectStep::Searching);
+    if (waiting || found != mice) {
+        mice = found;
+        refresh_detect(found);
+    }
     std::optional<std::vector<std::string>> last = std::exchange(seen, std::move(keys));
     if (!last) {
+        return;
+    }
+    if (auto_switch(found, std::span<const std::string>(*last))) {
         return;
     }
     const DeviceInfo* fresh = new_mouse(found, *last, device_id(cfg), cfg.ignored_mice);
@@ -2344,6 +2824,48 @@ void Controller::ignore_offer() {
     ::store::save_config(cfg);
 }
 
+// "Change mouse" answers the click at once and starts a fresh scan:
+// listing the mice takes longer than the window may wait for an answer,
+// so it never runs inside the click handler. A session that has already
+// read a list (`seen`) shows it right away and says the newer one is on
+// its way; before that the dialog says it is looking for mice.
+void Controller::open_detect_scan() {
+    if (seen) {
+        open_refetching();
+    } else {
+        open_searching();
+    }
+    scan();
+}
+
+// The dialog with the mice of the last scan, marked as the last list
+// while `scan` brings the new one.
+void Controller::open_refetching() {
+    open_detect(mice);
+    if (view.detect) {
+        view.detect->refetching = true;
+    }
+}
+
+// The dialog for the mice that are still being listed on their thread.
+void Controller::open_searching() {
+    view.detect = searching_state(device_id(cfg));
+    view.focus = std::nullopt;
+    window::invalidate();
+}
+
+// A scan found other mice while the dialog is open; a closed dialog
+// needs nothing.
+void Controller::refresh_detect(std::span<const DeviceInfo> found) {
+    // Demo mice are made up: a real listing must not replace them.
+    if (!view.detect || ::platform::demo()) {
+        return;
+    }
+    const std::string reported = ident ? ident->name : std::string();
+    merge_detect(*view.detect, found, device_id(cfg), cfg.device_usb, reported);
+    window::invalidate();
+}
+
 void Controller::open_detect(std::vector<DeviceInfo> found) {
     mice = found;
     const std::string_view reported = ident ? std::string_view(ident->name) : std::string_view();
@@ -2388,13 +2910,15 @@ void Controller::choose_device() {
 }
 
 // Cancel or Esc: nothing changes, except that the first-run question
-// counts as answered with "other mouse".
+// counts as answered with "other mouse". A dialog that was still looking
+// for mice leaves the question to the list that is on its way.
 void Controller::cancel_detect() {
     if (!view.detect) {
         return;
     }
+    const DetectStep step = view.detect->step;
     view.detect = std::nullopt;
-    if (const auto id = cancel_choice(device_id(cfg))) {
+    if (const auto id = cancel_choice(step, device_id(cfg))) {
         apply_device(std::string(*id), std::nullopt);
     }
 }
@@ -2402,8 +2926,13 @@ void Controller::cancel_detect() {
 // Stores the chosen mouse (and which detected device, if picked from
 // the detected ones) and points the driver at it.
 void Controller::apply_device(std::string choice, std::optional<std::pair<uint16_t, uint16_t>> usb) {
-    switch_device(cfg, undo_, std::move(choice));
-    cfg.device_usb = usb;
+    end_rename();
+    switch_device(cfg, undo_, std::move(choice), usb);
+    // The mouse has its own profiles; its active one was sent to it
+    // when it was last used, so nothing is sent now.
+    bind_profiles(cfg);
+    view.buttons = cfg.buttons;
+    view.macros = cfg.macros;
     hide_toast();
     ::store::save_config(cfg);
 
@@ -2415,6 +2944,7 @@ void Controller::apply_device(std::string choice, std::optional<std::pair<uint16
     basic_online = false;
     const Caps caps = caps_of(device_id(cfg));
     view.caps = caps;
+    view.layout = layout_of(device_id(cfg));
     forget_mouse(view, caps);
     retarget_bluetooth();
 
@@ -2423,7 +2953,28 @@ void Controller::apply_device(std::string choice, std::optional<std::pair<uint16
     if (!::view::page_visible(view.page, view.caps)) {
         view.page = Page::Overview;
     }
+    sync_profiles();
     refresh_device();
+}
+
+// A remembered mouse was connected, or the chosen one is gone and a
+// remembered one is there: it becomes the chosen mouse. Not while the
+// user is choosing a mouse or reading one for a report. `true` if it
+// switched.
+bool Controller::auto_switch(std::span<const DeviceInfo> found, std::optional<std::span<const std::string>> last) {
+    if (view.detect || wizard || ::platform::demo()) {
+        return false;
+    }
+    const KnownMouse* known = remembered(found, last, cfg);
+    if (known == nullptr) {
+        return false;
+    }
+    const KnownMouse k = *known;
+    ::log_::log("remembered mouse %s %s: switching", usb_id(k.usb).c_str(), k.device.c_str());
+    close_offer();
+    apply_device(k.device, k.usb);
+    show_toast(fill(tr(T::SwitchedTo), {view.device_name}), std::nullopt);
+    return true;
 }
 
 // Rows of the Device page from the catalogue, USB identity and status.
@@ -2542,7 +3093,7 @@ void Controller::render_report() {
     const HidDevice& dev = w.devices[sel];
     const report::Input input{.dev = dev, .probes = w.probes, .checks = w.checks, .os = os};
     std::string text = ::i18n::with_lang(Lang::En, [&] { return report::text(input); });
-    std::vector<std::string> lines = lines_of(text);
+    std::vector<std::string> lines = ::view::report_lines(text);
     checkable = checkable && w.checks.empty();
     w.text = std::move(text);
     if (!view.report) {
@@ -2554,6 +3105,8 @@ void Controller::render_report() {
     r.step = ReportStep::Result;
     r.can_check = checkable;
     r.check = std::nullopt;
+    // A new text (the checks added their results) can be sent again.
+    r.sending = Sending::Ready;
 }
 
 // Guided checks: the mouse in use, driven by a driver not yet
@@ -2593,7 +3146,7 @@ void Controller::open_issue() {
     }
     const HidDevice& dev = wizard->devices[sel];
     const std::string text = wizard->text;
-    const report::Issue issue = report::issue(NEW_ISSUE_URL, report::title(dev.info), text);
+    const report::Issue issue = report::issue(NEW_ISSUE_URL, report::title(report::public_(dev.info)), text);
     if (const auto* full = std::get_if<report::issue_::Prefilled>(&issue)) {
         ::platform::open_url(full->url);
         report_note(tr(T::OpenedInBrowser));
@@ -2608,6 +3161,105 @@ void Controller::open_issue() {
 void Controller::report_note(std::string_view note) {
     if (view.report) {
         view.report->note = std::string(note);
+        view.report->note_bad = false;
+    }
+}
+
+// The diagnostic log in the report view: read first, then copy or send.
+void Controller::show_log() {
+    view.dialog = std::nullopt;
+    close_report();
+    std::string text = ::log_::text();
+    ReportView r = report_view(ReportStep::Result);
+    r.kind = ReportKind::Log;
+    r.lines = ::view::report_lines(text);
+    // The newest lines are what the notice is about.
+    r.top = util::saturating_sub(r.lines.size(), ::view::REPORT_ROWS);
+    Wizard w{};
+    w.text = std::move(text);
+    wizard = std::move(w);
+    view.report = std::move(r);
+}
+
+// "Send": the text as shown goes to the developers, off the UI thread.
+void Controller::send_report() {
+    if (!wizard || !view.report) {
+        return;
+    }
+    Wizard& w = *wizard;
+    ReportView& r = *view.report;
+    if (r.sending != Sending::Ready || send_busy) {
+        return;
+    }
+    send_seq += 1;
+    const uint64_t seq = send_seq;
+    send_busy = true;
+    w.send = seq;
+    const ::feedback::Kind kind = r.kind == ReportKind::Mouse ? ::feedback::Kind::Mouse : ::feedback::Kind::Log;
+    r.sending = Sending::Busy;
+    r.note = std::string(tr(T::Sending));
+    r.note_bad = false;
+
+    std::thread([kind, seq, text = w.text] {
+        std::expected<std::string, ::feedback::Fail> sent = ::feedback::send(kind, text);
+        post([seq, sent = std::move(sent)](Controller& c) { c.on_sent(seq, sent); });
+    }).detach();
+}
+
+namespace {
+
+// Rust `{e:?}` of a send failure, for the log.
+std::string fail_name(const ::feedback::Fail& e) {
+    return std::visit(util::overloaded{
+                          [](const ::feedback::fail::TooLarge&) { return std::string("TooLarge"); },
+                          [](const ::feedback::fail::Network&) { return std::string("Network"); },
+                          [](const ::feedback::fail::Refused& f) { return "Refused(" + std::to_string(f._0) + ")"; },
+                          [](const ::feedback::fail::BadReply&) { return std::string("BadReply"); },
+                      },
+                      static_cast<const ::feedback::Fail::variant&>(e));
+}
+
+} // namespace
+
+// The service's answer to send number `seq`: the report id to quote
+// (also in the log, should the dialog be gone), or a failure.
+void Controller::on_sent(uint64_t seq, std::expected<std::string, ::feedback::Fail> sent) {
+    send_busy = false;
+    if (sent) {
+        ::log_::log("report sent: %s", sent->c_str());
+    } else {
+        ::log_::log("report not sent: %s", fail_name(sent.error()).c_str());
+    }
+
+    // The dialog it was sent from was closed (or is another one by
+    // now): the answer still reaches the user.
+    const bool same = wizard && wizard->send == seq;
+    if (!view.report || !same) {
+        std::string note = sent ? fill(tr(T::Sent), {*sent}) : std::string(tr(T::SendFailed));
+        show_toast(std::move(note), std::nullopt);
+        return;
+    }
+    ReportView& r = *view.report;
+    if (sent) {
+        r.sending = Sending::Done;
+        r.sent = std::move(*sent);
+        r.note.clear();
+        r.note_bad = false;
+    } else {
+        r.sending = Sending::Ready;
+        r.note = std::string(tr(T::SendFailed));
+        r.note_bad = true;
+    }
+    window::invalidate();
+}
+
+void Controller::copy_report_id() {
+    if (!view.report || !view.report->sent) {
+        return;
+    }
+    const std::string id = *view.report->sent;
+    if (window::set_clipboard(id)) {
+        report_note(tr(T::Copied));
     }
 }
 
@@ -2724,6 +3376,7 @@ void Controller::set_buttons(std::array<Action, ::protocol::BUTTON_COUNT> button
     view.buttons = buttons;
     send_setting(::mouse::command::SetButtons{cfg.buttons, cfg.macros});
     ::store::save_config(cfg);
+    sync_profiles();
 }
 
 void Controller::assign(Action action) {
@@ -2799,6 +3452,9 @@ bool Controller::undo() {
         break;
     case Resend::Macros:
         macros_changed();
+        break;
+    case Resend::Layout:
+        layout_changed();
         break;
     }
     hide_toast();
@@ -2973,6 +3629,33 @@ bool Controller::on_key(KeyEvent k) {
 }
 
 bool Controller::on_key_down(uint16_t vk, Mods m) {
+    constexpr uint16_t VK_F10 = 0x79;
+    constexpr uint16_t VK_DIGIT_1 = 0x31;
+    constexpr uint16_t VK_DIGIT_9 = 0x39;
+    const bool bare = !(m.ctrl || m.alt || m.shift || m.win);
+    // A profile name being typed takes every key.
+    if (rename_key(vk, m)) {
+        return true;
+    }
+    // The attached edition's page: its input field takes the keys.
+    if (view.page == Page::Overlay && !modal()) {
+        const ::edition::Key key{.vk = vk, .ctrl = m.ctrl, .shift = m.shift, .alt = m.alt};
+        if (::edition::with([key](::edition::Edition& e) { return e.key(key); }) == ::edition::Used::Yes) {
+            return true;
+        }
+    }
+    // F10 switches between the graphical and the text mode.
+    if (vk == VK_F10 && bare && !modal()) {
+        on_act(act::ToggleTui{});
+        return true;
+    }
+    // Text mode: the digits are the menu.
+    if (view.tui && bare && !modal() && vk >= VK_DIGIT_1 && vk <= VK_DIGIT_9) {
+        if (const std::optional<Page> page = ::view::page_of_key(view, static_cast<size_t>(vk - VK_DIGIT_1) + 1)) {
+            on_act(act::Nav{*page});
+            return true;
+        }
+    }
     // The report's pick list and text take the arrow keys.
     if (view.report) {
         if (vk == VK_UP || vk == VK_DOWN || vk == VK_PRIOR || vk == VK_NEXT) {
@@ -3019,6 +3702,10 @@ bool Controller::modal() const {
 bool Controller::close_top() {
     if (view.ask_setup) {
         return false;
+    }
+    // An open list closes before anything under it.
+    if (std::exchange(view.lang_menu, false)) {
+        return true;
     }
     const bool checking = wizard && wizard->verify;
     bool closed = false;
@@ -3153,6 +3840,7 @@ void Controller::macros_changed() {
     drop_undo();
     view.macros = cfg.macros;
     ::store::save_config(cfg);
+    sync_profiles();
     const bool in_use = std::ranges::any_of(cfg.buttons, [](const Action& a) { return std::holds_alternative<::protocol::action::Macro>(a); });
     if (in_use) {
         send_setting(::mouse::command::SetButtons{cfg.buttons, cfg.macros});
@@ -3286,6 +3974,7 @@ void Controller::set_lang(size_t pick_) {
     const MouseFacts f = facts();
     relabel(view, link, f);
     update_tray();
+    sync_profiles();
     refresh_stats();
 }
 
@@ -3411,9 +4100,11 @@ DeviceInfo lionel() {
 
 TEST(detect_cancel_keeps_mouse_or_settles_first_run) {
     // Later: Cancel leaves the chosen mouse alone.
-    CHECK(cancel_choice("whiteshark/lionel") == std::nullopt);
+    CHECK(cancel_choice(DetectStep::Found, "whiteshark/lionel") == std::nullopt);
     // First run: Cancel means "other mouse", so the question isn't repeated.
-    CHECK(cancel_choice(std::nullopt) == ::store::GENERIC_DEVICE);
+    CHECK(cancel_choice(DetectStep::Found, std::nullopt) == ::store::GENERIC_DEVICE);
+    // Still looking for mice: nothing was asked, the list still has to.
+    CHECK(cancel_choice(DetectStep::Searching, std::nullopt) == std::nullopt);
 }
 
 // A catalogue model's device as the OS would list it.
@@ -3565,6 +4256,98 @@ TEST(detect_use_needs_a_detected_pick) {
     CHECK(!d.keys);
 }
 
+TEST(scan_keeps_the_detected_mouse_picked) {
+    const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
+    Detect d = detect_state(mice, "whiteshark/lionel", std::nullopt, "");
+    pick_found(d, 1);
+    const size_t brand = d.brand, model = d.model;
+    const std::pair<uint16_t, uint16_t> katar{mice[1].vid, mice[1].pid};
+
+    // A scan reports the same mice, in another order.
+    const std::vector<DeviceInfo> swapped = {mice[1], mice[0]};
+    merge_detect(d, swapped, "whiteshark/lionel", std::nullopt, "");
+    CHECK(d.step == DetectStep::Found && d.chip == size_t{0} && d.brand == brand && d.model == model);
+    CHECK(detect_choice(d) == (Choice{"corsair/katar-pro", katar}));
+}
+
+TEST(scan_preselects_again_when_the_picked_mouse_is_gone) {
+    const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
+    Detect d = detect_state(mice, std::nullopt, std::nullopt, "");
+    pick_found(d, 1);
+
+    merge_detect(d, std::span(&mice[0], 1), std::nullopt, std::nullopt, "");
+    // The mouse left is picked, as on opening.
+    CHECK(d.step == DetectStep::Found && d.chip == size_t{0});
+    CHECK(detect_choice(d) == (Choice{::devices::default_model().id, std::pair{mice[0].vid, mice[0].pid}}));
+}
+
+TEST(scan_keeps_the_browsing_of_the_lists) {
+    const std::vector<DeviceInfo> one = {lionel()};
+    Detect d = detect_state(one, std::nullopt, std::nullopt, "");
+    show_list(d);
+    pick_brand(d, util::must(locate("steelseries/auto")).first);
+    const size_t last = d.models.size() - 1;
+    pick_model(d, last);
+    CHECK(detect_key(d, VK_LEFT));
+    const auto browsed = std::tuple{d.step, d.pane, d.brand, d.model, d.model_top};
+    CHECK_EQ(d.model_top, last + 1 - ::view::LIST_ROWS);
+
+    const std::vector<DeviceInfo> two = {lionel(), device_of("corsair/katar-pro")};
+    merge_detect(d, two, std::nullopt, std::nullopt, "");
+    // One mouse more changes nothing of the browsing.
+    CHECK((std::tuple{d.step, d.pane, d.brand, d.model, d.model_top} == browsed));
+    // The detected pick is remembered for Back.
+    CHECK(d.chip == std::nullopt && d.kept == size_t{0});
+    CHECK_EQ(d.found.size(), size_t{2});
+}
+
+TEST(a_dialog_that_opened_with_nothing_takes_the_new_mice) {
+    // A scan found no mouse: the dialog opened with the lists empty.
+    Detect d = detect_state({}, std::nullopt, std::nullopt, "");
+    CHECK(d.step == DetectStep::List && d.chip == std::nullopt);
+
+    const std::vector<DeviceInfo> one = {lionel()};
+    merge_detect(d, one, std::nullopt, std::nullopt, "");
+    CHECK(d.step == DetectStep::Found && d.chip == size_t{0});
+}
+
+TEST(searching_dialog_waits_for_the_first_list) {
+    Detect d = searching_state("whiteshark/lionel");
+    CHECK(d.step == DetectStep::Searching && d.chip == std::nullopt && d.found.empty() && !d.refetching);
+    // Nothing to use, nothing to move, no step to go back to.
+    CHECK(detect_choice(d) == std::nullopt);
+    CHECK(!detect_key(d, VK_DOWN) && !d.keys);
+    CHECK(!step_back(d));
+}
+
+TEST(the_first_list_replaces_the_searching_dialog) {
+    const DeviceInfo mouse = lionel();
+    Detect d = searching_state(std::nullopt);
+    merge_detect(d, std::span(&mouse, 1), std::nullopt, std::nullopt, "");
+    CHECK(d.step == DetectStep::Found && d.chip == size_t{0});
+    CHECK(detect_choice(d) == (Choice{::devices::default_model().id, std::pair{mouse.vid, mouse.pid}}));
+}
+
+TEST(the_answer_clears_the_refetching_note) {
+    const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
+    Detect d = detect_state(mice, std::nullopt, std::nullopt, "");
+    show_list(d);
+    pick_brand(d, util::must(locate("steelseries/auto")).first);
+    const size_t browsed = d.brand;
+    d.refetching = true;
+
+    // The very same list lands: the note goes, the browsing stays.
+    merge_detect(d, mice, std::nullopt, std::nullopt, "");
+    CHECK(d.step == DetectStep::List && d.brand == browsed && !d.refetching);
+}
+
+TEST(a_search_that_found_nothing_leaves_the_catalog_open) {
+    Detect d = searching_state(std::nullopt);
+    merge_detect(d, {}, std::nullopt, std::nullopt, "");
+    // Search over: nothing detected, the lists are open.
+    CHECK(d.step == DetectStep::List && d.chip == std::nullopt);
+}
+
 TEST(chosen_device_is_what_the_driver_may_open) {
     // Picked from the detected mice: exactly that product.
     const Pick pick = pick_for("corsair/auto", std::pair<uint16_t, uint16_t>{uint16_t{0x1B1C}, uint16_t{0x1B80}});
@@ -3635,11 +4418,13 @@ TEST(caps_follow_what_the_mouse_reports) {
 
 TEST(nav_shows_only_supported_pages) {
     const std::vector<Page> all = ::view::nav_pages(::devices::default_model().caps);
-    CHECK(all == (std::vector<Page>{Page::Overview, Page::Dpi, Page::Polling, Page::Lighting, Page::Buttons, Page::Stats}));
+    CHECK(all == (std::vector<Page>{Page::Overview, Page::Dpi, Page::Polling, Page::Lighting, Page::Buttons, Page::Profiles, Page::Stats}));
     CHECK(::view::nav_pages(CAPS_NONE) == (std::vector<Page>{Page::Overview, Page::Stats}));
 
     // Tabs follow their sidebar page; Settings is always there.
     CHECK(!::view::page_visible(Page::Macros, CAPS_NONE));
+    // Profiles hold button layouts: nothing for a mouse without them.
+    CHECK(!::view::page_visible(Page::Profiles, CAPS_NONE));
     CHECK(::view::page_visible(Page::Mouse, CAPS_NONE));
     CHECK_EQ(::view::nav(Page::Appearance), Page::General);
 }
@@ -3648,7 +4433,8 @@ TEST(ctrl_digits_switch_visible_pages) {
     const Mods ctrl{.ctrl = true};
     const Caps caps = ::devices::default_model().caps;
     CHECK(page_shortcut(VK_1, ctrl, caps) == Page::Overview);
-    CHECK(page_shortcut(VK_1 + 5, ctrl, caps) == Page::Stats);
+    CHECK(page_shortcut(VK_1 + 5, ctrl, caps) == Page::Profiles);
+    CHECK(page_shortcut(VK_1 + 6, ctrl, caps) == Page::Stats);
     CHECK(page_shortcut(VK_COMMA, ctrl, caps) == Page::General);
     // Without Ctrl a digit is just a digit.
     CHECK(page_shortcut(VK_1, Mods{}, caps) == std::nullopt);
@@ -3751,6 +4537,89 @@ TEST(banner_offers_a_new_known_mouse) {
     CHECK(new_mouse(mice, {}, std::nullopt, {}) == nullptr);
 }
 
+// A config that chose `current` and remembers `others` too, `current` last used.
+AppConfig remembering(const DeviceInfo& current, std::span<const DeviceInfo* const> others) {
+    AppConfig cfg;
+    std::optional<Undo> undo;
+    for (const DeviceInfo* d : others) {
+        switch_device(cfg, undo, offer_choice(*d), std::pair{d->vid, d->pid});
+    }
+    switch_device(cfg, undo, offer_choice(current), std::pair{current.vid, current.pid});
+    return cfg;
+}
+
+// `remembered(..).map(|k| k.device.as_str())`.
+std::optional<std::string_view> device_of_k(const KnownMouse* k) {
+    if (k == nullptr) {
+        return std::nullopt;
+    }
+    return std::string_view(k->device);
+}
+
+TEST(a_remembered_mouse_is_switched_to_when_it_is_connected) {
+    const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
+    const DeviceInfo* others[] = {&eternico};
+    const AppConfig cfg = remembering(lionel, others);
+    const std::vector<DeviceInfo> both = {lionel, eternico};
+    std::vector<std::string> seen = {mouse_key(lionel)};
+    // The remembered mouse was just plugged in.
+    const KnownMouse& k = util::must(remembered(both, std::span<const std::string>(seen), cfg));
+    CHECK(k.device == ETERNICO && k.usb == (std::pair{eternico.vid, eternico.pid}));
+
+    // Both were there at the last scan, or at start: the choice stays.
+    seen = {mouse_key(lionel), mouse_key(eternico)};
+    CHECK(remembered(both, std::span<const std::string>(seen), cfg) == nullptr);
+    CHECK(remembered(both, std::nullopt, cfg) == nullptr);
+}
+
+TEST(a_missing_mouse_gives_way_to_a_remembered_one) {
+    const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
+    const DeviceInfo* others[] = {&eternico};
+    const AppConfig cfg = remembering(lionel, others);
+    const std::vector<DeviceInfo> only = {eternico};
+    const std::vector<std::string> seen = {mouse_key(eternico)};
+    // At start and after the chosen one was unplugged.
+    CHECK(device_of_k(remembered(only, std::nullopt, cfg)) == ETERNICO);
+    CHECK(device_of_k(remembered(only, std::span<const std::string>(seen), cfg)) == ETERNICO);
+    // Nothing remembered is connected: nothing to switch to.
+    CHECK(remembered({}, std::span<const std::string>(seen), cfg) == nullptr);
+}
+
+TEST(only_chosen_mice_are_switched_to) {
+    const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
+    // Never chosen: the banner asks instead.
+    const AppConfig never = remembering(lionel, {});
+    const std::vector<DeviceInfo> both = {lionel, eternico};
+    CHECK(remembered(both, std::span<const std::string>(), never) == nullptr);
+
+    // "Not now" forgets a mouse; choosing it again ends the "Not now".
+    const DeviceInfo* others[] = {&eternico};
+    AppConfig cfg = remembering(lionel, others);
+    ignore_mouse(cfg, eternico);
+    CHECK(remembered(std::span(&eternico, 1), std::nullopt, cfg) == nullptr);
+    std::optional<Undo> none;
+    switch_device(cfg, none, std::string(ETERNICO), std::pair{eternico.vid, eternico.pid});
+    CHECK(cfg.ignored_mice.empty());
+
+    // Before the first choice the detect dialog asks.
+    AppConfig fresh;
+    fresh.remember_mouse(ETERNICO, std::pair{eternico.vid, eternico.pid});
+    CHECK(remembered(std::span(&eternico, 1), std::nullopt, fresh) == nullptr);
+}
+
+TEST(a_choice_from_the_lists_counts_by_its_model) {
+    const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
+    const DeviceInfo* others[] = {&eternico};
+    AppConfig cfg = remembering(lionel, others);
+    // Chosen from the catalogue, without USB ids.
+    std::optional<Undo> none;
+    switch_device(cfg, none, std::string(LIONEL), std::nullopt);
+    const std::vector<std::string> seen = {mouse_key(lionel), mouse_key(eternico)};
+    const std::vector<DeviceInfo> both = {lionel, eternico};
+    CHECK(remembered(both, std::span<const std::string>(seen), cfg) == nullptr);
+    CHECK(device_of_k(remembered(std::span(&eternico, 1), std::span<const std::string>(seen), cfg)) == ETERNICO);
+}
+
 TEST(banner_skips_the_current_and_unknown_mice) {
     DeviceInfo cable = listed(LIONEL, "");
     cable.pid = util::must(::devices::by_id(LIONEL)).pids[1].first;
@@ -3790,7 +4659,7 @@ TEST(switch_retargets_to_the_offered_mouse) {
     cfg.device = std::string(LIONEL);
     std::optional<Undo> u = undo::Buttons{::protocol::DEFAULT_ACTIONS};
     const DeviceInfo offered = listed("razer/auto", "");
-    switch_device(cfg, u, offer_choice(offered));
+    switch_device(cfg, u, offer_choice(offered), std::nullopt);
     CHECK(cfg.device == std::string("razer/auto"));
     CHECK(u == std::nullopt);
     CHECK(target_of(device_id(cfg)) == Target{::mouse::target::Razer{}});
@@ -3946,7 +4815,7 @@ TEST(mouse_switch_drops_undo) {
     AppConfig cfg;
     cfg.buttons[2] = ::protocol::action::Disable{};
     std::optional<Undo> u = reset_layout(cfg);
-    switch_device(cfg, u, std::string(::store::GENERIC_DEVICE));
+    switch_device(cfg, u, std::string(::store::GENERIC_DEVICE), std::nullopt);
     CHECK(ctrl_z(cfg, u, Cover::Free) == std::nullopt);
     CHECK(cfg.buttons == ::protocol::DEFAULT_ACTIONS);
 }
