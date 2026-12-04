@@ -60,9 +60,10 @@ enum class Dated {
 // Rust (built only by `open` and `of`); public here so update.cpp's free
 // functions read them, as `Release::asset` is.
 struct Source {
-    // First field of the signed statement.
-    std::string_view product;
-    std::string_view manifest;
+    // First field of the signed statement. Owned: a check runs on
+    // its own thread with a copy of the source.
+    std::string product;
+    std::string manifest;
     // Asked when the manifest is missing.
     std::optional<std::string_view> github;
     std::array<uint8_t, 64> key{};
@@ -108,7 +109,7 @@ struct Release {
     // `Asset` stays out of the header. Never null in a built `Release`.
     std::shared_ptr<const Asset> asset;
     // Whose statement signs the file (private in Rust).
-    std::string_view product;
+    std::string product;
     std::array<uint8_t, 64> key{};
     Dated dated = Dated::No;
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 
@@ -102,6 +103,15 @@ LONG WINAPI filter(EXCEPTION_POINTERS* info) {
     return CONTINUE_SEARCH;
 }
 
+// `CRASH abort`: a failed `util::must` / `util::unreachable`, where
+// Rust's panic hook wrote its note. abort() never reaches the filter.
+void on_abort(int) {
+    Line line;
+    line.write(CRASH_MARK);
+    line.write("abort\n");
+    crash_raw(std::span<const uint8_t>(line.buf, line.len));
+}
+
 } // namespace
 
 // Logs unhandled exceptions from now on.
@@ -116,6 +126,7 @@ void install() {
         EXE_SIZE.store(size, std::memory_order_relaxed);
     }
     SetUnhandledExceptionFilter(filter);
+    std::signal(SIGABRT, on_abort);
 }
 
 } // namespace platform::crash

@@ -232,11 +232,15 @@ std::optional<Canvas> Canvas::new_() {
 // bytes with the alpha multiplied in, rows from the top.
 std::optional<std::span<const uint8_t>> Canvas::render(uint32_t w, uint32_t h, float scale, util::MoveFn<void(Paint&)> draw) {
     const bool sized = w >= 1 && w <= CANVAS_MAX && h >= 1 && h <= CANVAS_MAX;
-    if (!sized || !gfx_.begin_offscreen(w, h, scale)) {
+    // A frame drawn from inside `draw` would free the one in progress
+    // (Rust's `&mut self` rules that out).
+    if (!sized || rendering_ || !gfx_.begin_offscreen(w, h, scale)) {
         return std::nullopt;
     }
+    rendering_ = true;
     Paint p(gfx_);
     draw(p);
+    rendering_ = false;
     return gfx_.end_offscreen();
 }
 

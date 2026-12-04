@@ -93,14 +93,15 @@ enum class Used {
 // file of one edition is never taken for another's, and the day a
 // release is offered by cannot be changed in the manifest.
 struct Channel {
-    // The edition's name in the signed statement.
-    std::string_view product;
+    // The edition's name in the signed statement. Owned (Rust
+    // `&'static str`): update threads keep a channel past the call.
+    std::string product;
     // `https://…/latest.json`, on a host the updater allows.
-    std::string_view manifest;
+    std::string manifest;
     // Public half of the edition's release key: x || y, P-256.
     std::array<uint8_t, 64> key{};
     // Page opened where the app cannot replace its own file.
-    std::string_view page;
+    std::string page;
     // Last release day (`YYYY-MM-DD`) that is offered; `None` = all.
     std::optional<std::string> until;
 
@@ -126,7 +127,8 @@ public:
     // The app is about to end.
     virtual void quit() = 0;
     // Names of the text files this edition keeps in the app's data
-    // folder; uninstalling removes them with the app's own.
+    // folder; uninstalling removes them with the app's own. Literals
+    // (Rust `&'static str`): the views must outlive the call.
     virtual std::vector<std::string_view> data_files() const = 0;
     // Where this edition's releases come from, as of now; `None` and
     // the app never updates itself while the edition is attached.
@@ -305,6 +307,8 @@ private:
     explicit Canvas(::platform::gfx::Gfx gfx) : gfx_(std::move(gfx)) {}
 
     ::platform::gfx::Gfx gfx_;
+    // A frame is being drawn: no second one inside it.
+    bool rendering_ = false;
 };
 
 } // namespace edition

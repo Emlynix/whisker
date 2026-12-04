@@ -319,7 +319,13 @@ class MoveFn<R(Args...)> {
 
     explicit operator bool() const { return target_ != nullptr; }
 
-    R operator()(Args... args) { return call_(target_, std::forward<Args>(args)...); }
+    // An empty one cannot be called (Rust's box is never empty).
+    R operator()(Args... args) {
+        if (target_ == nullptr) {
+            std::abort();
+        }
+        return call_(target_, std::forward<Args>(args)...);
+    }
 
   private:
     template <typename F>

@@ -652,7 +652,7 @@ std::expected<void, Fail> swap(const fs::path& exe, std::span<const uint8_t> byt
 // ---- public -----------------------------------------------------------------
 
 Source Source::open() {
-    return Source{PRODUCT, MANIFEST_URL, GITHUB_URL, sig::RELEASE_KEY, std::nullopt, Dated::No};
+    return Source{std::string(PRODUCT), std::string(MANIFEST_URL), GITHUB_URL, sig::RELEASE_KEY, std::nullopt, Dated::No};
 }
 
 Source Source::of(edition::Channel c) {
@@ -878,7 +878,7 @@ Source channel(std::optional<std::string_view> until) {
     constexpr std::string_view manifest = "https://dl.emlynix.com/whisker-pro/stable/latest.json";
     std::array<uint8_t, 64> key{};
     key.fill(7);
-    return Source::of(edition::Channel{"whisker-pro", manifest, key, "", until.transform([](std::string_view d) { return std::string(d); })});
+    return Source::of(edition::Channel{"whisker-pro", std::string(manifest), key, "", until.transform([](std::string_view d) { return std::string(d); })});
 }
 
 std::vector<Manifest> history() {
