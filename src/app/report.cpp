@@ -1,8 +1,9 @@
 // "Help add your mouse" report: what the OS and the read-only driver
 // probe tell about one connected mouse, as Markdown for a public GitHub
-// issue. Built in English (`i18n::with_lang`). Private by construction:
-// no serial numbers, no paths, Bluetooth address masked to its last two
-// bytes.
+// issue or for sending to the developers. Built in English
+// (`i18n::with_lang`). Private by construction: no serial numbers, no
+// paths, and of a Bluetooth mouse neither the address nor the name (the
+// owner names it in the OS, often after themselves).
 //
 //   ### Mouse report: <product> (VID:PID)     header, system, catalogue
 //   #### HID collections                     one table row per collection
@@ -26,9 +27,9 @@
 #include "devices.hpp"
 #include "drivers/drivers.hpp"
 #include "hid_link.hpp"
-#include "main.hpp"
 #include "mouse.hpp"
 #include "util.hpp"
+#include "whisker.hpp"
 
 namespace app::report {
 
@@ -141,30 +142,6 @@ std::string_view transport(Transport t) {
 }
 
 namespace {
-
-// Rust `s.is_char_boundary(k)`.
-bool char_boundary(std::string_view s, size_t k) {
-    if (k == 0 || k == s.size()) {
-        return true;
-    }
-    if (k > s.size()) {
-        return false;
-    }
-    return (static_cast<unsigned char>(s[k]) & 0xC0) != 0x80;
-}
-
-// "B66B18D71E00" -> "Bluetooth LE · XX:XX:XX:XX:1E:00".
-std::string bt_line(std::string_view addr) {
-    std::vector<std::string> pairs;
-    for (size_t k = 0; k < addr.size(); k += 2) {
-        // Rust `addr.get(k..k + 2)`: whole characters only.
-        if (k + 2 > addr.size() || !char_boundary(addr, k) || !char_boundary(addr, k + 2)) {
-            continue;
-        }
-        pairs.emplace_back(addr.substr(k, 2));
-    }
-    return mask_address("Bluetooth LE · " + join_str(pairs, ":"));
-}
 
 std::string_view or_none(std::string_view s) {
     if (s.empty()) {
@@ -346,6 +323,9 @@ std::vector<std::string> probes(std::span<const Probe> list) {
     }
     for (const Probe& p : list) {
         out.push_back("- " + std::string(driver_name(p.target)) + ": " + probed_text(p.got));
+        for (const std::string& n : p.notes) {
+            out.push_back("  - " + clean(n));
+        }
     }
     return out;
 }
@@ -394,6 +374,17 @@ std::string slug(std::string_view s) {
 
 // Ready-to-paste `[[mouse]]` block for data/mice.toml.
 std::vector<std::string> data_block(const DeviceInfo& d, std::span<const Probe> list) {
+    // A receiver calls itself "USB Receiver"; the mouse behind it knows better.
+    std::optional<std::string> reported;
+    for (const Probe& p : list) {
+        const auto* drv = std::get_if<probed::Driver>(&p.got);
+        if (drv == nullptr || clean(drv->_1.name).empty()) {
+            continue;
+        }
+        reported = clean(drv->_1.name);
+        break;
+    }
+    const std::string model = reported ? *reported : clean(d.product);
     // The first driver that opened the mouse, with its abilities if it has any.
     std::optional<std::pair<Target, const Ability*>> opened;
     for (const Probe& p : list) {
@@ -429,7 +420,7 @@ std::vector<std::string> data_block(const DeviceInfo& d, std::span<const Probe> 
     }
     out.emplace_back("[[mouse]]");
     out.push_back("brand = " + brand);
-    out.push_back("model = \"" + clean(d.product) + "\"");
+    out.push_back("model = \"" + model + "\"");
     out.push_back(util::format("vid = 0x%04X", static_cast<unsigned>(d.vid)));
     out.push_back(util::format("pids = 0x%04X", static_cast<unsigned>(d.pid)));
     out.push_back("family = " + std::string(family));
@@ -471,20 +462,31 @@ std::string encode(std::string_view s) {
 
 } // namespace
 
+// The device as the report may show it: a Bluetooth mouse without the
+// name and address the OS knows it by.
+DeviceInfo public_(const DeviceInfo& d) {
+    if (!d.bt_address) {
+        return d;
+    }
+    DeviceInfo out = d;
+    out.product.clear();
+    out.bt_address.reset();
+    return out;
+}
+
 // The whole report as Markdown.
 std::string text(const Input& i) {
-    const DeviceInfo& d = i.dev.info;
+    const bool bluetooth = i.dev.info.bt_address.has_value();
+    const DeviceInfo pub = public_(i.dev.info);
+    const DeviceInfo& d = pub;
     std::vector<std::string> out = {"### " + title(d), std::string()};
     out.push_back("- " + std::string(APP_NAME) + " " + std::string(VERSION) + " on " + std::string(i.os));
     out.push_back("- Manufacturer: " + std::string(or_none(clean(d.manufacturer))));
-    out.push_back("- Product: " + std::string(or_none(clean(d.product))));
-    if (d.bt_address) {
-        // Windows may show the name the user gave the mouse.
-        out.emplace_back("- Note: Bluetooth name as set in the OS; remove it if it is personal.");
-    }
+    const std::string product = bluetooth ? std::string("(Bluetooth name left out)") : std::string(or_none(clean(d.product)));
+    out.push_back("- Product: " + product);
     out.push_back("- USB ID: " + usb_id(d) + ", release " + devices::bcd_version(d.version));
-    const std::string link = d.bt_address ? bt_line(*d.bt_address) : std::string(link_of(i.dev));
-    out.push_back("- Connection: " + link);
+    const std::string_view link = bluetooth ? std::string_view("Bluetooth LE") : link_of(i.dev);
+    out.push_back("- Connection: " + std::string(link));
     out.push_back("- Catalogue: " + catalogue(d));
 
     out.emplace_back();
@@ -600,16 +602,34 @@ bool has(std::string_view t, std::string_view s) {
 TEST(report_keeps_private_data_out) {
     const HidDevice dev = device("B66B18D71E00");
     const drivers::Ident ident{.name = "Glide", .firmware = "1.2", .serial = "IDENT-SERIAL-7", .protocol = "X"};
-    const Probe probes[] = {Probe{target::Razer{}, probed::Driver{dev.info, ident, drivers::Ability{}, std::nullopt}}};
+    const Probe probes[] = {Probe{target::Razer{}, probed::Driver{dev.info, ident, drivers::Ability{}, std::nullopt}, {}}};
     const std::string t = report(dev, probes);
     CHECK(!has(t, "SN-SECRET-42") && !has(t, "IDENT-SERIAL-7"));
     // No paths.
     CHECK(!has(t, "secret") && !has(t, R"(\\?\)"));
-    CHECK(!has(t, "B6:6B") && !has(t, "B66B"));
-    CHECK(has(t, "Bluetooth LE · XX:XX:XX:XX:1E:00"));
+    // Bluetooth: neither the address, not even masked, nor the name
+    // the owner gave the mouse; the text can be sent as it is.
+    CHECK(!has(t, "B6:6B") && !has(t, "B66B") && !has(t, "1E:00"));
+    CHECK(!has(t, dev.info.product));
+    CHECK(has(t, "- Connection: Bluetooth LE\n"));
     const char* env = std::getenv("USERNAME");
     const std::string user = env != nullptr ? env : "";
     CHECK(user.empty() || !has(t, user));
+}
+
+TEST(probe_notes_and_the_mouse_name_reach_the_report) {
+    // Issues #2 and #4: a Logitech receiver calls itself "USB Receiver".
+    const HidDevice dev = device(std::nullopt);
+    drivers::Ident ident;
+    ident.name = "G502 X PLUS";
+    std::vector<std::string> notes = {"features (index:id): 00:0000, 01:0001", "onboard mode: `x`"};
+    const Probe probes[] = {Probe{target::Hidpp{}, probed::Driver{dev.info, ident, drivers::Ability{}, std::nullopt}, std::move(notes)}};
+    const std::string t = report(dev, probes);
+
+    CHECK(has(t, "  - features (index:id): 00:0000, 01:0001"));
+    // Cleaned like every string from a device.
+    CHECK(has(t, "  - onboard mode:  x"));
+    CHECK(has(t, "model = \"G502 X PLUS\""));
 }
 
 TEST(report_lists_collections_probe_and_data_block) {
@@ -621,8 +641,8 @@ TEST(report_lists_collections_probe_and_data_block) {
         .stages = std::nullopt,
     };
     const Probe probes[] = {
-        Probe{target::Corsair{}, probed::Refused{}},
-        Probe{target::Razer{}, probed::Driver{dev.info, drivers::Ident{}, a, std::nullopt}},
+        Probe{target::Corsair{}, probed::Refused{}, {}},
+        Probe{target::Razer{}, probed::Driver{dev.info, drivers::Ident{}, a, std::nullopt}, {}},
     };
     const std::string t = report(dev, probes);
     CHECK(t.starts_with("### Mouse report: Acme Glide  Pro (1234:5678)"));

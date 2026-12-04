@@ -15,7 +15,9 @@
 #include <vector>
 
 #include "app/internal.hpp"
+#include "edition.hpp"
 #include "i18n.hpp"
+#include "log.hpp"
 #include "platform/platform.hpp"
 #include "stats.hpp"
 #include "store.hpp"
@@ -73,12 +75,23 @@ void Controller::start_check(Trigger t) {
     if (updates.checking || removed) {
         return;
     }
+    // An edition updates from its own channel or not at all: the
+    // open one would install the open build over it.
+    std::optional<::update::Source> source;
+    if (!::edition::attached()) {
+        source = ::update::Source::open();
+    } else if (const std::optional<::edition::Channel> channel = ::edition::channel()) {
+        source = ::update::Source::of(*channel);
+    }
+    if (!source) {
+        return;
+    }
     updates.checking = true;
     if (t == Trigger::Manual) {
         view.update.probe = Probe::Checking;
     }
-    std::thread([t] {
-        std::expected<::update::Check, Fail> r = ::update::check();
+    std::thread([t, source = std::move(*source)] {
+        std::expected<::update::Check, Fail> r = ::update::check(source);
         post([t, r](Controller& c) { c.on_checked(t, r); });
     }).detach();
 }
@@ -90,6 +103,17 @@ void Controller::on_checked(Trigger t, std::expected<::update::Check, Fail> r) {
         cfg.update_checked = ::stats::unix_now();
         store::save_config(cfg);
     }
+    std::string outcome = "failed";
+    if (r.has_value()) {
+        if (const auto* newer = std::get_if<::update::check_::Newer>(&*r)) {
+            outcome = newer->_0.version.to_string() + " available";
+        } else if (std::holds_alternative<::update::check_::Current>(*r)) {
+            outcome = "up to date";
+        } else {
+            outcome = "no information";
+        }
+    }
+    ::log_::log("update check: %s", outcome.c_str());
     Probe probe = Probe::Failed;
     if (r.has_value()) {
         if (auto* newer = std::get_if<::update::check_::Newer>(&*r)) {
@@ -141,7 +165,8 @@ void Controller::show_update() {
 // Downloads and installs off the UI thread; Linux opens the page.
 void Controller::install_update() {
     if (updater::install_kind() == Install::Page) {
-        platform::open_url(SITE_URL);
+        const std::optional<::edition::Channel> channel = ::edition::channel();
+        platform::open_url(channel ? channel->page : SITE_URL);
         return;
     }
     if (!updates.release || updates.downloading || removed) {
