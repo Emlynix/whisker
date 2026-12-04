@@ -202,7 +202,7 @@ constexpr std::array<uint8_t, 76> MOUSE_DESC = {
 
 } // namespace
 
-TEST(mouse_and_vendor_collections) {
+TEST_CASE("mouse_and_vendor_collections") {
     const auto c = collections(MOUSE_DESC);
     CHECK_EQ(c.size(), size_t{2});
     // 8 button bits + 32 motion bits = 5 bytes, + id byte.
@@ -211,20 +211,20 @@ TEST(mouse_and_vendor_collections) {
     CHECK(c[1] == (Collection{.usage_page = 0xFF00, .usage = 0x01, .input_len = 0, .output_len = 0, .feature_len = 33}));
 }
 
-TEST(unnumbered_report_still_counts_the_id_byte) {
+TEST_CASE("unnumbered_report_still_counts_the_id_byte") {
     // Usage page 1, usage 2, Application; 8 x 8-bit input.
     const std::array<uint8_t, 13> d = {0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x75, 0x08, 0x95, 0x08, 0x81, 0x02, 0xC0};
     CHECK_EQ(collections(d)[0].input_len, size_t{9});
 }
 
-TEST(extended_usage_carries_its_page) {
+TEST_CASE("extended_usage_carries_its_page") {
     // Usage 0xFF00:0001 as one 4-byte item.
     const std::array<uint8_t, 8> d = {0x0B, 0x01, 0x00, 0x00, 0xFF, 0xA1, 0x01, 0xC0};
     const Collection c = collections(d)[0];
     CHECK((std::pair(c.usage_page, c.usage) == std::pair<uint16_t, uint16_t>(0xFF00, 0x01)));
 }
 
-TEST(garbage_never_panics) {
+TEST_CASE("garbage_never_panics") {
     const std::array<uint8_t, 1> a = {0xA1};
     const std::array<uint8_t, 2> b = {0xFE, 0xFF};
     CHECK(collections(a).empty());

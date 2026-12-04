@@ -313,13 +313,13 @@ bool has_vendor(size_t dev, uint16_t vid) {
 
 using namespace platform::input;
 
-TEST(capability_bits) {
+TEST_CASE("capability_bits") {
     // rel "103" = REL_X | REL_Y | REL_WHEEL; key: BTN_LEFT is bit 272,
     // in the 5th word from the right (272 / 64 = 4).
-    CHECK(has_bit("103", REL_X_) && has_bit("103", REL_Y_) && has_bit("103", REL_WHEEL_));
+    CHECK((has_bit("103", REL_X_) && has_bit("103", REL_Y_) && has_bit("103", REL_WHEEL_)));
     CHECK(!has_bit("103", 2));
     const std::string_view key = "70000 0 0 0 0";
-    CHECK(has_bit(key, BTN_LEFT_) && has_bit(key, BTN_MIDDLE_));
+    CHECK((has_bit(key, BTN_LEFT_) && has_bit(key, BTN_MIDDLE_)));
     CHECK(!has_bit("0", BTN_LEFT_));
 }
 
@@ -330,7 +330,7 @@ std::vector<std::tuple<bool, int32_t, int32_t>> SEEN;
 
 } // namespace
 
-TEST(events_merge_into_one_report) {
+TEST_CASE("events_merge_into_one_report") {
     set_handler([](const ::stats::MouseInput& m) {
         std::lock_guard g(seen_lock);
         SEEN.emplace_back(m.left, m.dx, m.dy);
@@ -352,7 +352,7 @@ TEST(events_merge_into_one_report) {
     }
     // Only the first SYN_REPORT had events.
     std::lock_guard g(seen_lock);
-    CHECK(SEEN.size() == 1 && SEEN[0] == std::tuple(true, 3, -2));
+    CHECK((SEEN.size() == 1 && SEEN[0] == std::tuple(true, 3, -2)));
 }
 
 #endif

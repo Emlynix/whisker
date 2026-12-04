@@ -153,7 +153,7 @@ std::span<const uint8_t> bytes(std::string_view s) {
 } // namespace
 
 // NIST FIPS 180-4 examples (SHA256.pdf, SHA2_Additional.pdf).
-TEST(nist_vectors) {
+TEST_CASE("nist_vectors") {
     CHECK_EQ(hex(digest(bytes("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     CHECK_EQ(hex(digest(bytes(""))), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     const std::string_view two_blocks = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
@@ -162,14 +162,14 @@ TEST(nist_vectors) {
     CHECK_EQ(hex(digest(million)), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
 }
 
-TEST(padding_edges) {
+TEST_CASE("padding_edges") {
     // 55 bytes fit one block with the length; 56 and 64 need two.
     CHECK_EQ(hex(digest(std::array<uint8_t, 55>{})), "02779466cdec163811d078815c633f21901413081449002f24aa3e80f0b88ef7");
     CHECK_EQ(hex(digest(std::array<uint8_t, 56>{})), "d4817aa5497628e7c77e6b606107042bbba3130888c5f47a375e6179be789fbb");
     CHECK_EQ(hex(digest(std::array<uint8_t, 64>{})), "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b");
 }
 
-TEST(hex_parsing) {
+TEST_CASE("hex_parsing") {
     const std::string_view h = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
     CHECK(parse_hex(h) == digest(bytes("abc")));
     CHECK(parse_hex(h.substr(2)) == std::nullopt);

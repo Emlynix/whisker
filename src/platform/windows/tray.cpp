@@ -219,12 +219,12 @@ std::optional<TrayAction> on_message(HWND hwnd, LPARAM lparam) {
 namespace platform::tray {
 namespace {
 
-TEST(a_profile_name_is_no_menu_mnemonic) {
+TEST_CASE("a_profile_name_is_no_menu_mnemonic") {
     CHECK_EQ(plain_label("R&D"), "R&&D");
     CHECK_EQ(plain_label("FPS"), "FPS");
 }
 
-TEST(the_window_opens_on_a_double_click_only) {
+TEST_CASE("the_window_opens_on_a_double_click_only") {
     CHECK(opens(WM_LBUTTONDBLCLK));
     CHECK(opens(NIN_BALLOONUSERCLICK));
     // Issue #6: a single click opened it by accident.

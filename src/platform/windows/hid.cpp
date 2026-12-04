@@ -446,7 +446,7 @@ std::optional<std::string> grant_command(const std::filesystem::path&) {
 namespace platform::hid {
 namespace {
 
-TEST(transport_and_interface_from_path) {
+TEST_CASE("transport_and_interface_from_path") {
     const std::string_view usb = R"(\?\hid#vid_248a&pid_5b2f&mi_01&col02#a&2736500e&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030})";
     const std::string_view ble =
         R"(\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&02045e_pid&0040_rev&0300_b66b18d71e00&col01#a&1&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})";
@@ -457,7 +457,7 @@ TEST(transport_and_interface_from_path) {
     CHECK_EQ(transport_of(R"(\?\hid#converteddevice&col01#1&2d595ca7&0&0000#{x})"), Transport::Other);
 }
 
-TEST(laptop_touchpads_are_not_mice) {
+TEST_CASE("laptop_touchpads_are_not_mice") {
     // I²C HID touchpad ("HIDI2C Device"): an ACPI id, no USB vendor id.
     const std::string_view touchpad = R"(\?\hid#asue1306&col01#5&2501cc81&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})";
     const std::string_view receiver = R"(\?\hid#vid_046d&pid_c52b&mi_01&col01#8&2cc9b1de&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})";

@@ -1640,7 +1640,7 @@ std::string row_text(const Grid& g, int32_t y, int32_t w) {
     return out;
 }
 
-TEST(text_is_cut_to_its_cells) {
+TEST_CASE("text_is_cut_to_its_cells") {
     CHECK_EQ(fit("Overview", 10), "Overview");
     CHECK_EQ(fit("Forward side button", 10), "Forward s…");
     // A wide character takes two cells.
@@ -1648,7 +1648,7 @@ TEST(text_is_cut_to_its_cells) {
     CHECK_EQ(fit("日本語日本語", 7), "日本語…");
 }
 
-TEST(writing_never_leaves_the_grid) {
+TEST_CASE("writing_never_leaves_the_grid") {
     Grid g = Grid::new_();
     const int32_t end = g.put(COLS - 3, 0, "abcdef", Style::Text);
     CHECK_EQ(end, COLS + 3);
@@ -1658,7 +1658,7 @@ TEST(writing_never_leaves_the_grid) {
     CHECK(g.cells[static_cast<size_t>(COLS - 1)].ch == U'c');
 }
 
-TEST(big_numbers_are_three_rows_of_blocks) {
+TEST_CASE("big_numbers_are_three_rows_of_blocks") {
     Grid g = Grid::new_();
     const int32_t end = g.big(0, 0, "78", Style::Head);
     CHECK_EQ(end, 8);
@@ -1667,7 +1667,7 @@ TEST(big_numbers_are_three_rows_of_blocks) {
     CHECK_EQ(row_text(g, 2, 7), "  ▀ ▀▀▀");
 }
 
-TEST(a_gauge_fills_its_share) {
+TEST_CASE("a_gauge_fills_its_share") {
     Grid g = Grid::new_();
     g.gauge(0, 0, 10, 0.78f, Style::Accent);
     int filled = 0;
@@ -1678,7 +1678,7 @@ TEST(a_gauge_fills_its_share) {
     CHECK(g.cells[9].ch == U'░');
 }
 
-TEST(long_text_wraps_at_spaces) {
+TEST_CASE("long_text_wraps_at_spaces") {
     Grid g = Grid::new_();
     const int32_t rows = g.wrap(0, 0, 12, "one two three four five", Style::Dim);
     CHECK_EQ(rows, 3);

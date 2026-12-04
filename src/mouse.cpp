@@ -534,8 +534,8 @@ void MouseService::flush(std::chrono::milliseconds limit) const {
 #include "test.hpp"
 
 // Hardware probe of a connected Logitech mouse (read requests only):
-// `tests --ignored print_hidpp_probe`.
-TEST_IGNORED(print_hidpp_probe) {
+// `whisker_tests --no-skip --test-case=print_hidpp_probe*`.
+TEST_CASE("print_hidpp_probe" * doctest::skip()) {
     for (const mouse::Probe& p : mouse::probe({mouse::target::Hidpp{}}, drivers::Pick{})) {
         std::printf("%s\n", std::holds_alternative<mouse::probed::Refused>(p.got) ? "Refused" : "found");
         for (const std::string& n : p.notes) {

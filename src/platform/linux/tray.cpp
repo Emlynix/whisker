@@ -327,7 +327,7 @@ void remove() {
 
 using namespace platform::tray;
 
-TEST(icon_names_differ_per_level) {
+TEST_CASE("icon_names_differ_per_level") {
     CHECK_EQ(icon_name(Level{::tray::level::Offline{}}), "whisker-off");
     CHECK_EQ(icon_name(Level{::tray::level::Battery{.pct = 57, .charging = true}}), "whisker-57c");
     CHECK_NE(icon_name(Level{::tray::level::Battery{.pct = 57, .charging = false}}), icon_name(Level{::tray::level::Battery{.pct = 58, .charging = false}}));

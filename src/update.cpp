@@ -842,7 +842,7 @@ std::string replace(std::string_view s, std::string_view from, std::string_view 
     return out;
 }
 
-TEST(versions_compare_numerically) {
+TEST_CASE("versions_compare_numerically") {
     CHECK(v("0.10.0") > v("0.9.9"));
     CHECK(v("v1.0.0") > v("0.99.99"));
     CHECK(v("0.9.1") > v("0.9.0"));
@@ -850,14 +850,14 @@ TEST(versions_compare_numerically) {
     CHECK_EQ(v("0.9.1").to_string(), "0.9.1");
     for (std::string_view bad : {"", "0.9", "0.9.1.2", "0.9.x", "0.9.1-beta", "0..1", "+1.0.0", "9999999999.0.0", "v", "0.9.1\n2"}) {
         if (parse_version(bad) != std::nullopt) {
-            ::test::fail(__FILE__, __LINE__, std::string(bad).c_str());
+            FAIL_CHECK(std::string(bad));
         }
     }
     constexpr uint32_t MAX = std::numeric_limits<uint32_t>::max();
     CHECK(current_version() < (Version{{MAX, MAX, MAX}}));
 }
 
-TEST(only_newer_versions_are_offered) {
+TEST_CASE("only_newer_versions_are_offered") {
     const std::optional<Asset> asset = Asset{util::must(parse_url("https://github.com/a")), {}, signature::Missing{}};
     const auto m = [](std::string_view ver, std::optional<Asset> a) { return Manifest{v(ver), "", "", std::move(a)}; };
     const auto judge = [](Manifest m, Version current) {
@@ -904,7 +904,7 @@ std::optional<std::string> offered(const Check& c) {
     return std::nullopt;
 }
 
-TEST(an_edition_gets_the_newest_release_within_its_day) {
+TEST_CASE("an_edition_gets_the_newest_release_within_its_day") {
     CHECK_EQ(history().size(), size_t{4});
     CHECK(offered(pick(history(), v("1.0.0"), channel(std::nullopt))) == std::optional<std::string>("1.2.0"));
     // Updates ended before 1.2.0 came out: 1.1.0 is the last one.
@@ -915,7 +915,7 @@ TEST(an_edition_gets_the_newest_release_within_its_day) {
     CHECK(offered(pick(history(), v("1.0.0"), channel("2027-09-30"))) == std::nullopt);
 }
 
-TEST(an_edition_file_carries_its_own_signer) {
+TEST_CASE("an_edition_file_carries_its_own_signer") {
     const Check c = pick(history(), v("1.0.0"), channel(std::nullopt));
     const auto* r = std::get_if<check_::Newer>(&c);
     CHECK(r != nullptr);
@@ -924,19 +924,19 @@ TEST(an_edition_file_carries_its_own_signer) {
     }
     std::array<uint8_t, 64> sevens{};
     sevens.fill(7);
-    CHECK(r->_0.product == "whisker-pro" && r->_0.key == sevens && r->_0.dated == Dated::Yes);
+    CHECK((r->_0.product == "whisker-pro" && r->_0.key == sevens && r->_0.dated == Dated::Yes));
     const Check co = pick(history(), v("1.0.0"), Source::open());
     const auto* open = std::get_if<check_::Newer>(&co);
     CHECK(open != nullptr);
     if (open == nullptr) {
         return;
     }
-    CHECK(open->_0.product == PRODUCT && open->_0.key == sig::RELEASE_KEY && open->_0.dated == Dated::No);
+    CHECK((open->_0.product == PRODUCT && open->_0.key == sig::RELEASE_KEY && open->_0.dated == Dated::No));
     // Its manifest is not looked for on GitHub.
     CHECK(channel(std::nullopt).github == std::nullopt);
 }
 
-TEST(urls_are_https_only) {
+TEST_CASE("urls_are_https_only") {
     const Url u = util::must(parse_url("HTTPS://Whisker.Emlynix.com/latest.json?x=1#frag"));
     CHECK_EQ(u.host, "whisker.emlynix.com");
     CHECK_EQ(u.path, "/latest.json?x=1");
@@ -956,12 +956,12 @@ TEST(urls_are_https_only) {
              "",
          }) {
         if (parse_url(bad) != std::nullopt) {
-            ::test::fail(__FILE__, __LINE__, std::string(bad).c_str());
+            FAIL_CHECK(std::string(bad));
         }
     }
 }
 
-TEST(redirects_never_downgrade_or_leave_the_allowlist) {
+TEST_CASE("redirects_never_downgrade_or_leave_the_allowlist") {
     const Url base = util::must(parse_url("https://github.com/Emlynix/whisker/releases/download/v1/w.exe"));
     const Url hop = util::must(join(base, "https://release-assets.githubusercontent.com/x?sig=1&a=%2F"));
     CHECK(allows(Purpose::Binary, hop));
@@ -973,22 +973,22 @@ TEST(redirects_never_downgrade_or_leave_the_allowlist) {
     // Look-alike hosts are not on the list.
     for (std::string_view h : {"https://github.com.evil.example/", "https://evilgithub.com/", "https://api.github.com/x"}) {
         if (allows(Purpose::Binary, util::must(parse_url(h)))) {
-            ::test::fail(__FILE__, __LINE__, std::string(h).c_str());
+            FAIL_CHECK(std::string(h));
         }
     }
     CHECK(!allows(Purpose::Manifest, util::must(parse_url("https://objects.githubusercontent.com/x"))));
 }
 
-TEST(binaries_come_from_the_download_server) {
+TEST_CASE("binaries_come_from_the_download_server") {
     // Manifest on the web, files on dl.emlynix.com (mirror of GitHub).
     const Url dl = util::must(parse_url("https://dl.emlynix.com/whisker/0.9.1/whisker-windows-x86_64.exe"));
-    CHECK(allows(Purpose::Binary, dl) && allows(Purpose::Signature, dl));
+    CHECK((allows(Purpose::Binary, dl) && allows(Purpose::Signature, dl)));
     // An edition's manifest lives there too.
     CHECK(allows(Purpose::Manifest, dl));
     CHECK(!allows(Purpose::Binary, util::must(parse_url("https://whisker.emlynix.com/w.exe"))));
 }
 
-TEST(latest_json_is_read) {
+TEST_CASE("latest_json_is_read") {
     const std::string text = R"({"version":"0.9.1","date":"2026-11-20","notes":"Fixes.\r\n- a\u0007b\u202e","assets":{
                 "windows-x86_64":{"url":"https://dl.emlynix.com/whisker/0.9.1/whisker.exe","sha256":")" +
                              std::string(HEX) + R"("},
@@ -1013,7 +1013,7 @@ TEST(latest_json_is_read) {
     CHECK(parse_manifest("<html>", "windows-x86_64") == std::nullopt);
 }
 
-TEST(github_release_is_read) {
+TEST_CASE("github_release_is_read") {
     const std::string text = R"({"tag_name":"v0.9.2","published_at":"2026-11-21T08:00:00Z","body":"Notes","assets":[
                 {"name":"other.zip","browser_download_url":"https://github.com/o","digest":"sha256:)" +
                              std::string(HEX) + R"("},
@@ -1037,7 +1037,7 @@ TEST(github_release_is_read) {
     CHECK(parse_github(R"({"message":"Not Found"})", "x") == std::nullopt);
 }
 
-TEST(notes_and_dates_are_cleaned) {
+TEST_CASE("notes_and_dates_are_cleaned") {
     CHECK_EQ(clean_date("2026-11-20T10:00:00Z"), "2026-11-20");
     CHECK_EQ(clean_date("20261120"), "");
     CHECK_EQ(clean_date("2026-1x-20"), "");
@@ -1052,13 +1052,13 @@ TEST(notes_and_dates_are_cleaned) {
     CHECK_EQ(utf8::count(clean_notes(many)), NOTES_MAX);
 }
 
-// Live network: `tests --ignored live_`.
-TEST_IGNORED(live_check_and_redirected_download) {
+// Live network: `whisker_tests --no-skip --test-case=live_*`.
+TEST_CASE("live_check_and_redirected_download" * doctest::skip()) {
     const auto c = check(Source::open());
     std::printf("check: %s\n", c ? "ok" : "err");
     constexpr std::string_view SMALL_ASSET = "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip.sha256";
     const auto body = fetch(util::must(parse_url(SMALL_ASSET)), Purpose::Binary);
-    CHECK(body.has_value() && body->has_value());
+    CHECK((body.has_value() && body->has_value()));
     if (!body || !*body) {
         return;
     }
@@ -1079,7 +1079,7 @@ fs::path temp_exe(std::string_view name) {
     return exe;
 }
 
-TEST(swap_replaces_and_keeps_old) {
+TEST_CASE("swap_replaces_and_keeps_old") {
     const fs::path exe = temp_exe("ok");
     CHECK(swap(exe, bytes("abc"), sha256::digest(bytes("abc"))).has_value());
     CHECK(read_file(exe) == std::optional(vec("abc")));
@@ -1089,7 +1089,7 @@ TEST(swap_replaces_and_keeps_old) {
     fs::remove_all(exe.parent_path(), ec);
 }
 
-TEST(swap_refuses_unverified_bytes) {
+TEST_CASE("swap_refuses_unverified_bytes") {
     const fs::path exe = temp_exe("bad");
     CHECK((swap(exe, bytes("evil"), sha256::digest(bytes("abc"))) == std::expected<void, Fail>(std::unexpected(Fail::Mismatch))));
     CHECK(read_file(exe) == std::optional(vec("old")));

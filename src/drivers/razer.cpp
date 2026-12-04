@@ -227,7 +227,7 @@ std::vector<uint8_t> vec(std::span<const uint8_t> s) {
 
 } // namespace
 
-TEST(request_crc_and_layout) {
+TEST_CASE("request_crc_and_layout") {
     // Set DPI 800 with transaction id 0x1F.
     const std::array<uint8_t, 7> args = {0x01, 0x03, 0x20, 0x03, 0x20, 0, 0};
     const auto b = request(0x1F, 0x04, 0x05, 7, args);
@@ -236,7 +236,7 @@ TEST(request_crc_and_layout) {
     CHECK_EQ(b[89], expect);
 }
 
-TEST(reply_status_and_match) {
+TEST_CASE("reply_status_and_match") {
     const std::array<uint8_t, 2> args = {1, 2};
     auto b = request(0x1F, 0x00, 0x81, 2, args);
     b[1] = STATUS_OK;

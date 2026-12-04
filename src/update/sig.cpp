@@ -201,14 +201,14 @@ std::vector<uint8_t> vec(std::string_view s) {
 
 } // namespace
 
-TEST(base64_decodes) {
+TEST_CASE("base64_decodes") {
     CHECK(util::must(base64("aGVsbG8=")) == vec("hello"));
     CHECK(util::must(base64("aGVs\nbG8")) == vec("hello"));
     CHECK(util::must(base64("")) == vec(""));
     CHECK(!base64("a-b").has_value());
 }
 
-TEST(der_signature_becomes_raw) {
+TEST_CASE("der_signature_becomes_raw") {
     const auto der = util::must(base64(TEST_SIG));
     const auto raw = util::must(update::sig::der_to_raw(der));
     // s had a leading zero byte (0x21 = 33 long): dropped.
@@ -220,7 +220,7 @@ TEST(der_signature_becomes_raw) {
 }
 
 #ifdef _WIN32
-TEST(signatures_verify_only_for_their_key_and_data) {
+TEST_CASE("signatures_verify_only_for_their_key_and_data") {
     const auto der = util::must(base64(TEST_SIG));
     const auto digest = update::sha256::digest(bytes(PAYLOAD));
     CHECK(update::sig::verify_with(TEST_KEY, digest, der));
@@ -234,7 +234,7 @@ TEST(signatures_verify_only_for_their_key_and_data) {
     CHECK(!update::sig::verify_with(TEST_KEY, digest, bad));
 }
 
-TEST(signature_binds_version_and_platform) {
+TEST_CASE("signature_binds_version_and_platform") {
     const auto der = util::must(base64(TEST_STATEMENT_SIG));
     const auto sha = update::sha256::digest(bytes(PAYLOAD));
     const auto check = [&](std::string_view product, std::string_view target, std::string_view version) {

@@ -191,7 +191,7 @@ std::string_view mod_name(uint8_t bits) {
 
 using namespace keys;
 
-TEST(letters_digits_function_keys) {
+TEST_CASE("letters_digits_function_keys") {
     CHECK_EQ(hid_of(0x41), std::optional<uint8_t>(uint8_t{0x04}));
     CHECK_EQ(hid_of(0x5A), std::optional<uint8_t>(uint8_t{0x1D}));
     CHECK_EQ(hid_of(0x31), std::optional<uint8_t>(uint8_t{0x1E}));
@@ -202,7 +202,7 @@ TEST(letters_digits_function_keys) {
     CHECK_EQ(hid_of(0x10), std::optional<uint8_t>());
 }
 
-TEST(names_roundtrip) {
+TEST_CASE("names_roundtrip") {
     for (uint16_t vk = 0x08; vk <= 0xDE; vk++) {
         const auto h = hid_of(vk);
         if (!h) {
@@ -214,7 +214,7 @@ TEST(names_roundtrip) {
     CHECK_EQ(name_of(0x45), "F12");
 }
 
-TEST(modifiers) {
+TEST_CASE("modifiers") {
     CHECK_EQ(macro_mod_of(0x11, false), std::optional<uint8_t>(uint8_t{0x01}));
     CHECK_EQ(macro_mod_of(0x11, true), std::optional<uint8_t>(uint8_t{0x10}));
     CHECK_EQ(hid_of(0x11), std::optional<uint8_t>());

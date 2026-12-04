@@ -599,25 +599,25 @@ bool has(std::string_view t, std::string_view s) {
 
 } // namespace
 
-TEST(report_keeps_private_data_out) {
+TEST_CASE("report_keeps_private_data_out") {
     const HidDevice dev = device("B66B18D71E00");
     const drivers::Ident ident{.name = "Glide", .firmware = "1.2", .serial = "IDENT-SERIAL-7", .protocol = "X"};
     const Probe probes[] = {Probe{target::Razer{}, probed::Driver{dev.info, ident, drivers::Ability{}, std::nullopt}, {}}};
     const std::string t = report(dev, probes);
-    CHECK(!has(t, "SN-SECRET-42") && !has(t, "IDENT-SERIAL-7"));
+    CHECK((!has(t, "SN-SECRET-42") && !has(t, "IDENT-SERIAL-7")));
     // No paths.
-    CHECK(!has(t, "secret") && !has(t, R"(\\?\)"));
+    CHECK((!has(t, "secret") && !has(t, R"(\\?\)")));
     // Bluetooth: neither the address, not even masked, nor the name
     // the owner gave the mouse; the text can be sent as it is.
-    CHECK(!has(t, "B6:6B") && !has(t, "B66B") && !has(t, "1E:00"));
+    CHECK((!has(t, "B6:6B") && !has(t, "B66B") && !has(t, "1E:00")));
     CHECK(!has(t, dev.info.product));
     CHECK(has(t, "- Connection: Bluetooth LE\n"));
     const char* env = std::getenv("USERNAME");
     const std::string user = env != nullptr ? env : "";
-    CHECK(user.empty() || !has(t, user));
+    CHECK((user.empty() || !has(t, user)));
 }
 
-TEST(probe_notes_and_the_mouse_name_reach_the_report) {
+TEST_CASE("probe_notes_and_the_mouse_name_reach_the_report") {
     // Issues #2 and #4: a Logitech receiver calls itself "USB Receiver".
     const HidDevice dev = device(std::nullopt);
     drivers::Ident ident;
@@ -632,7 +632,7 @@ TEST(probe_notes_and_the_mouse_name_reach_the_report) {
     CHECK(has(t, "model = \"G502 X PLUS\""));
 }
 
-TEST(report_lists_collections_probe_and_data_block) {
+TEST_CASE("report_lists_collections_probe_and_data_block") {
     const HidDevice dev = device(std::nullopt);
     const drivers::Ability a{
         .dpi = drivers::DpiRange{drivers::dpi_range::Steps{.min_ = 100, .max_ = 8000, .step = 50}},
@@ -648,7 +648,7 @@ TEST(report_lists_collections_probe_and_data_block) {
     CHECK(t.starts_with("### Mouse report: Acme Glide  Pro (1234:5678)"));
     // Device strings are cleaned.
     CHECK_EQ(clean("a@b|c`d\ne"), "a b c d e");
-    CHECK(has(t, "- Whisker ") && has(t, "on Windows 11 26300"));
+    CHECK((has(t, "- Whisker ") && has(t, "on Windows 11 26300")));
     CHECK(has(t, "| 0x0001:0x0002 (mouse) | 1 | USB | 8 / 0 / 33 | 0x02 |"));
     CHECK(has(t, "| 0xFF00:0x0001 | 1 | USB | 8 / 0 / 33 | none |"));
     CHECK(has(t, "- Corsair Bragi: did not accept the device"));
@@ -666,7 +666,7 @@ TEST(report_lists_collections_probe_and_data_block) {
                             "50\nrates = 125, 1000\n```"));
 }
 
-TEST(long_reports_are_pasted) {
+TEST_CASE("long_reports_are_pasted") {
     const std::string_view base = "https://github.com/Emlynix/whisker/issues/new";
     const Issue short_ = issue(base, "Mouse report: A", "a b&c");
     const auto* url = std::get_if<issue_::Prefilled>(&short_);

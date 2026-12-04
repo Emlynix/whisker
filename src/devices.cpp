@@ -613,7 +613,7 @@ uint16_t eternico_vid() {
     return drivers::eternico::VID;
 }
 
-TEST(matches_models_brands_and_unknown) {
+TEST_CASE("matches_models_brands_and_unknown") {
     const auto known = [](uint16_t vid, uint16_t pid) { return known_id(vid, pid); };
     CHECK_EQ(known(0x248A, 0x5B2F), "whiteshark/lionel");
     // Unlisted product of a vendor with a driver: its auto entry.
@@ -627,7 +627,7 @@ TEST(matches_models_brands_and_unknown) {
     CHECK(match_device(dev(0x0458, 0x0007)) == Match(match::Unknown{}));
 }
 
-TEST(razer_models_by_product_id) {
+TEST_CASE("razer_models_by_product_id") {
     CHECK_EQ(known_id(RAZER, 0x0084), "razer/deathadder-v2");
     // Cable and dongle of one model.
     CHECK_EQ(known_id(RAZER, 0x007A), "razer/viper-ultimate");
@@ -640,13 +640,13 @@ TEST(razer_models_by_product_id) {
     CHECK_EQ(known_id(RAZER, 0xFFF0), "razer/auto");
 }
 
-TEST(logitech_cable_ids_name_the_model) {
+TEST_CASE("logitech_cable_ids_name_the_model") {
     CHECK_EQ(known_id(LOGITECH, 0xC08B), "logitech/g502-se-hero");
     CHECK_EQ(known_id(LOGITECH, 0xC08A), "logitech/mx-vertical");
 }
 
 // Many mice pair with one receiver: the receiver never names a model.
-TEST(shared_receivers_pick_the_brand_entry) {
+TEST_CASE("shared_receivers_pick_the_brand_entry") {
     const auto b = std::ranges::find_if(brands(), [](const Brand& x) { return x.id == "logitech"; });
     CHECK(b != brands().end());
     if (b == brands().end()) {
@@ -656,14 +656,14 @@ TEST(shared_receivers_pick_the_brand_entry) {
     CHECK(contains(brand.receivers, BOLT));
     for (uint16_t pid : brand.receivers) {
         if (known_id(LOGITECH, pid) != "logitech/auto") {
-            ::test::fail(__FILE__, __LINE__, util::format("%04X", pid).c_str());
+            FAIL_CHECK(util::format("%04X", pid));
         }
     }
 
     // A named model opens through its cable id or any shared receiver.
     const Model& master = util::must(by_id("logitech/mx-master-3"));
     const Pick pick = master.pick(std::nullopt);
-    CHECK(pick.allows(LOGITECH, BOLT) && pick.allows(LOGITECH, 0xB023));
+    CHECK((pick.allows(LOGITECH, BOLT) && pick.allows(LOGITECH, 0xB023)));
     CHECK(!pick.allows(LOGITECH, 0xC08B));
     CHECK(master.link_of(BOLT) == std::optional(Link::Receiver));
     CHECK(master.on_receiver(dev(LOGITECH, BOLT)));
@@ -675,14 +675,14 @@ TEST(shared_receivers_pick_the_brand_entry) {
     CHECK(util::must(by_id("logitech/auto")).link_of(BOLT) == std::optional(Link::Receiver));
 }
 
-TEST(verified_words_upgrade_named_models) {
+TEST_CASE("verified_words_upgrade_named_models") {
     CHECK(util::must(by_id("logitech/marathon-m705")).support == Support::Full);
     CHECK(util::must(by_id("logitech/m510")).support == Support::Full);
     CHECK(util::must(by_id("logitech/mx-master-3")).support == Support::Experimental);
     CHECK(util::must(by_id("razer/deathadder-v2")).support == Support::Experimental);
 }
 
-TEST(razer_and_logitech_list_their_models) {
+TEST_CASE("razer_and_logitech_list_their_models") {
     const auto named = [](std::string_view brand) {
         size_t n = 0;
         for (const Model& m : models()) {
@@ -694,7 +694,7 @@ TEST(razer_and_logitech_list_their_models) {
     CHECK(named("logitech") >= 30);
 }
 
-TEST(catalogue_is_brand_then_model) {
+TEST_CASE("catalogue_is_brand_then_model") {
     std::vector<std::string> names;
     for (const Brand& b : brands()) {
         names.push_back(b.title());
@@ -720,7 +720,7 @@ TEST(catalogue_is_brand_then_model) {
             continue;
         }
         if (b.models.back().entry != Entry::Auto) {
-            ::test::fail(__FILE__, __LINE__, std::string(b.id).c_str());
+            FAIL_CHECK(std::string(b.id));
         }
     }
     // Driver tables fill the brands: cable and receiver ids merge.
@@ -736,7 +736,7 @@ TEST(catalogue_is_brand_then_model) {
     CHECK(brands()[0].best() == Support::Full);
 }
 
-TEST(verified_models_of_auto_entries) {
+TEST_CASE("verified_models_of_auto_entries") {
     const Model& logitech = util::must(by_id("logitech/auto"));
     CHECK(support_of(logitech, "Logitech Marathon Mouse/Performance Plus M705") == Support::Full);
     CHECK(support_of(logitech, "G502 HERO") == Support::Experimental);
@@ -745,22 +745,22 @@ TEST(verified_models_of_auto_entries) {
     CHECK(support_of(logitech, "") == Support::Experimental);
 }
 
-TEST(old_ids_still_resolve) {
+TEST_CASE("old_ids_still_resolve") {
     CHECK_EQ(migrate_id("razer"), "razer/auto");
     CHECK_EQ(migrate_id("corsair/katar-pro"), "corsair/katar-pro");
     for (const auto& [old, new_] : OLD_IDS) {
         const Model* m = by_id(old);
         if (m == nullptr || m->id != new_) {
-            ::test::fail(__FILE__, __LINE__, std::string(old).c_str());
+            FAIL_CHECK(std::string(old));
         }
     }
     CHECK(by_id(store::GENERIC_DEVICE) == nullptr);
 }
 
-TEST(embedded_data_parses) {
+TEST_CASE("embedded_data_parses") {
     const auto d = data::parse(MICE);
     if (!d) {
-        ::test::fail(__FILE__, __LINE__, ("data/mice.toml " + d.error().to_string()).c_str());
+        FAIL_CHECK(("data/mice.toml " + d.error().to_string()));
     }
 }
 
@@ -795,12 +795,12 @@ std::optional<std::vector<uint16_t>> driver_vids(Family f) {
     util::unreachable();
 }
 
-TEST(every_model_has_its_driver) {
+TEST_CASE("every_model_has_its_driver") {
     for (const Model& m : models()) {
         const auto vids = driver_vids(m.family);
         const bool ok = vids ? contains(*vids, m.vid) : m.support == Support::StatsOnly;
         if (!ok) {
-            ::test::fail(__FILE__, __LINE__, util::format("%s %04X", m.id.c_str(), m.vid).c_str());
+            FAIL_CHECK(util::format("%s %04X", m.id.c_str(), m.vid));
         }
     }
 
@@ -808,7 +808,7 @@ TEST(every_model_has_its_driver) {
     for (Family f : {Family::Hidpp, Family::Razer}) {
         const uint16_t vid = util::must(driver_vids(f))[0];
         if (!std::ranges::any_of(models(), [&](const Model& m) { return m.entry == Entry::Auto && m.vid == vid && m.family == f; })) {
-            ::test::fail(__FILE__, __LINE__, std::string(debug(f)).c_str());
+            FAIL_CHECK(std::string(debug(f)));
         }
     }
 }
@@ -816,7 +816,7 @@ TEST(every_model_has_its_driver) {
 // Families that tell models on one product id apart by firmware.
 constexpr std::array<Family, 1> SHARED_PID_FAMILIES = {Family::Sinowealth};
 
-TEST(product_ids_are_unique) {
+TEST_CASE("product_ids_are_unique") {
     struct Seen {
         uint16_t vid;
         uint16_t pid;
@@ -832,7 +832,7 @@ TEST(product_ids_are_unique) {
             if (clash != seen.end()) {
                 const bool shared = std::ranges::find(SHARED_PID_FAMILIES, m.family) != SHARED_PID_FAMILIES.end() && clash->m->family == m.family;
                 if (!shared) {
-                    ::test::fail(__FILE__, __LINE__, util::format("%04X:%04X in %s and %s", m.vid, pid, clash->m->id.c_str(), m.id.c_str()).c_str());
+                    FAIL_CHECK(util::format("%04X:%04X in %s and %s", m.vid, pid, clash->m->id.c_str(), m.id.c_str()));
                 }
             }
             seen.push_back(Seen{m.vid, pid, &m});
@@ -840,14 +840,14 @@ TEST(product_ids_are_unique) {
     }
 }
 
-TEST(families_by_vendor) {
+TEST_CASE("families_by_vendor") {
     CHECK((families_for(0x05AC) == std::vector<Family>{Family::NoDriver}));
     CHECK((families_for(0x1D57) == std::vector<Family>{Family::Eternico}));
     CHECK((families_for(0x258A) == std::vector<Family>{Family::Sinowealth}));
     CHECK(families_for(0x0458).empty());
 }
 
-TEST(every_model_says_where_its_buttons_are) {
+TEST_CASE("every_model_says_where_its_buttons_are") {
     // The one named entry that is no mouse.
     constexpr std::string_view RECEIVER = "corsair/slipstream-receiver";
     for (const Model& m : models()) {
@@ -855,10 +855,10 @@ TEST(every_model_says_where_its_buttons_are) {
             continue;
         }
         if (!m.layout) {
-            ::test::fail(__FILE__, __LINE__, (m.id + " has no layout").c_str());
+            FAIL_CHECK((m.id + " has no layout"));
         }
         if (!m.buttons) {
-            ::test::fail(__FILE__, __LINE__, (m.id + " has no button count").c_str());
+            FAIL_CHECK((m.id + " has no button count"));
         }
     }
     // Entries that are not one model get the usual drawing.
@@ -874,7 +874,7 @@ TEST(every_model_says_where_its_buttons_are) {
     CHECK(util::must(by_id("logitech/pebble-m350")).layout == std::optional(pebble));
 }
 
-TEST(data_fills_the_new_fields) {
+TEST_CASE("data_fills_the_new_fields") {
     const Model& chakram = util::must(by_id("asus/chakram-x"));
     CHECK(chakram.dpi == std::optional<DpiRange>(drivers::dpi_range::Steps{100, 36000, 100}));
     CHECK_EQ(chakram.rates.size(), size_t{4});
@@ -930,12 +930,12 @@ std::string unix_lines(std::string_view s) {
     return out;
 }
 
-TEST(catalogue_matches_snapshot) {
+TEST_CASE("catalogue_matches_snapshot") {
     CHECK_EQ(dump(), unix_lines(SNAPSHOT));
 }
 
-// Rewrites the snapshot: `tests --ignored write_snapshot`.
-TEST_IGNORED(write_snapshot) {
+// Rewrites the snapshot: `whisker_tests --no-skip --test-case=write_snapshot*`.
+TEST_CASE("write_snapshot" * doctest::skip()) {
     const std::string text = dump();
     FILE* f = std::fopen(SNAPSHOT_PATH, "wb");
     CHECK(f != nullptr);
@@ -946,7 +946,7 @@ TEST_IGNORED(write_snapshot) {
     std::fclose(f);
 }
 
-TEST(versions_and_sensors) {
+TEST_CASE("versions_and_sensors") {
     CHECK_EQ(bcd_version(0x0177), "1.77");
     CHECK(sensor_name(0x25) == std::optional<std::string_view>("PixArt PAW3325"));
     CHECK(sensor_name(0x00) == std::nullopt);
@@ -972,18 +972,18 @@ bool has_rule(uint16_t vid) {
     return false;
 }
 
-TEST(udev_rule_covers_every_driver_vendor) {
+TEST_CASE("udev_rule_covers_every_driver_vendor") {
     // Every vendor a driver opens over hidraw needs a rule.
     for (const Model& m : models()) {
         if (m.family != Family::NoDriver && !has_rule(m.vid)) {
-            ::test::fail(__FILE__, __LINE__, util::format("%s %04X missing in 70-whisker.rules", m.id.c_str(), m.vid).c_str());
+            FAIL_CHECK(util::format("%s %04X missing in 70-whisker.rules", m.id.c_str(), m.vid));
         }
     }
     // Vendors only counted for statistics stay closed (Apple keyboards).
     const auto driven = [](uint16_t vid) { return std::ranges::any_of(models(), [&](const Model& m) { return m.vid == vid && m.family != Family::NoDriver; }); };
     for (const Model& m : models()) {
         if (m.family == Family::NoDriver && !driven(m.vid) && has_rule(m.vid)) {
-            ::test::fail(__FILE__, __LINE__, util::format("%s %04X must not be in 70-whisker.rules", m.id.c_str(), m.vid).c_str());
+            FAIL_CHECK(util::format("%s %04X must not be in 70-whisker.rules", m.id.c_str(), m.vid));
         }
     }
 }

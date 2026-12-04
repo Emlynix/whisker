@@ -299,7 +299,7 @@ bool has(std::string_view t, std::string_view s) {
 
 } // namespace
 
-TEST(checks_follow_what_can_be_restored) {
+TEST_CASE("checks_follow_what_can_be_restored") {
     const Verify v = util::must(Verify::new_(start()));
     CHECK((checks(v) == std::vector<Check>{Check::Dpi, Check::Rate, Check::Battery}));
     CHECK_EQ(v.test_dpi(), 550u);
@@ -322,7 +322,7 @@ TEST(checks_follow_what_can_be_restored) {
     CHECK((other_dpi(400, three) == std::optional<uint32_t>(1200)));
 }
 
-TEST(full_run_restores_every_setting) {
+TEST_CASE("full_run_restores_every_setting") {
     Verify v = util::must(Verify::new_(start()));
     Fake m = mouse();
     v.begin(m);
@@ -342,7 +342,7 @@ TEST(full_run_restores_every_setting) {
     CHECK(has(text, "76 %; matches the mouse or vendor app: no"));
 }
 
-TEST(cancel_restores_the_changed_setting) {
+TEST_CASE("cancel_restores_the_changed_setting") {
     // Cancel during the DPI check.
     {
         Verify v = util::must(Verify::new_(start()));
@@ -369,7 +369,7 @@ TEST(cancel_restores_the_changed_setting) {
     CHECK_EQ(m.writes, writes);
 }
 
-TEST(far_off_rate_fails) {
+TEST_CASE("far_off_rate_fails") {
     Verify v = util::must(Verify::new_(start()));
     Fake m = mouse();
     v.begin(m);

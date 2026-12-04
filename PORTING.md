@@ -108,21 +108,29 @@ Option chains map to the C++23 monadic calls: `.map` → `.transform`,
 
 ## Tests
 
-Each Rust `#[test]` is ported with the same name and the same
-assertions, at the bottom of the module's `.cpp`:
+Tests are written with [doctest](https://github.com/doctest/doctest)
+(`src/third_party/doctest.h`, through `test.hpp`). Each Rust `#[test]`
+is ported with the same name and the same assertions, at the bottom of
+the module's `.cpp`:
 
 ```cpp
 #ifdef WHISKER_TESTS
 #include "test.hpp"
 
-TEST(long_mouse_name_wraps_in_two_lines) {
+TEST_CASE("long_mouse_name_wraps_in_two_lines") {
     CHECK_EQ(first, "Logitech Marathon");
     CHECK(text_w(first, Size::Caption) <= W);
 }
 #endif
 ```
 
-`#[ignore]` tests become `TEST_IGNORED(name)`.
+- `assert!` is `CHECK`, `assert_eq!` / `assert_ne!` are `CHECK_EQ` /
+  `CHECK_NE`, a `panic!` in a test is `FAIL_CHECK("why")`. No
+  `REQUIRE`: the build has no exceptions.
+- doctest takes `CHECK(a == b)` apart to print both sides; a condition
+  with `&&` or `||` needs its own brackets: `CHECK((a && b))`.
+- `#[ignore]` tests are `TEST_CASE("name" * doctest::skip())`; run one
+  with `whisker_tests --no-skip --test-case=name`.
 
 Build and run the tests of chosen files (they are compiled together with
 `tests/test_main.cpp` and `-DWHISKER_TESTS`):
@@ -130,7 +138,7 @@ Build and run the tests of chosen files (they are compiled together with
 ```
 bash tools/check.sh src/keys.cpp src/theme.cpp            # Windows (Git Bash)
 wsl -e bash tools/check.sh src/keys.cpp src/theme.cpp     # Linux
-NAME=mine bash tools/check.sh src/keys.cpp -- theme       # own build dir, test filter
+NAME=mine bash tools/check.sh src/keys.cpp -- -tc=*theme*  # own build dir, test filter
 SYNTAX=1 bash tools/check.sh src/a.hpp src/b.cpp          # compile only
 ```
 

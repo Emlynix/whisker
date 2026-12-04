@@ -460,22 +460,22 @@ std::optional<Json> parse(std::string_view text) {
 using update::json::Json;
 using update::json::parse;
 
-TEST(reads_nested_values) {
+TEST_CASE("reads_nested_values") {
     const Json j = util::must(parse(R"( {"a": [1, -2.5e3, true, null], "b": {"c": "x\"yé\n"}} )"));
     CHECK_EQ(util::must(j.get("a")).items().size(), size_t{4});
     const Json* b = j.get("b");
     const Json* c = b != nullptr ? b->get("c") : nullptr;
-    CHECK(c != nullptr && c->str() == std::optional<std::string_view>("x\"y\xC3\xA9\n"));
+    CHECK((c != nullptr && c->str() == std::optional<std::string_view>("x\"y\xC3\xA9\n")));
     CHECK(j.get("missing") == nullptr);
 }
 
-TEST(surrogate_pairs_decode) {
+TEST_CASE("surrogate_pairs_decode") {
     CHECK(parse(R"("😀")") == std::optional<Json>(update::json::Str{"\xF0\x9F\x98\x80"}));
     CHECK(parse(R"("\ud83d")") == std::nullopt);
     CHECK(parse(R"("\ude00")") == std::nullopt);
 }
 
-TEST(hostile_input_is_refused) {
+TEST_CASE("hostile_input_is_refused") {
     const std::string_view bad[] = {
         "", "{", "[1,", R"({"a" 1})", R"({"a":1,})", "[1 2]", "tru", "\"abc", "\"a\x01"
                                                                              "b\"",
@@ -483,14 +483,14 @@ TEST(hostile_input_is_refused) {
     };
     for (std::string_view s : bad) {
         if (parse(s) != std::nullopt) {
-            ::test::fail(__FILE__, __LINE__, std::string(s).c_str());
+            FAIL_CHECK(std::string(s));
         }
     }
     const std::string deep = std::string(10'000, '[') + std::string(10'000, ']');
     CHECK(parse(deep) == std::nullopt);
 }
 
-TEST(every_prefix_is_safe) {
+TEST_CASE("every_prefix_is_safe") {
     const std::string_view text = R"({"version":"0.9.1","assets":{"windows-x86_64":{"url":"https://x/y","sha256":"ab"}},"n":[1,2.0,"é"]})";
     for (size_t i = 0; i < text.size(); i++) {
         (void)parse(text.substr(0, i));

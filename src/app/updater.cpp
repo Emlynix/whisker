@@ -220,7 +220,7 @@ void Controller::toggle_update_auto() {
 #ifdef WHISKER_TESTS
 #include "test.hpp"
 
-TEST(checks_once_a_day_while_on) {
+TEST_CASE("checks_once_a_day_while_on") {
     using app::DAY_SECS;
     using app::updater::check_due;
     store::AppConfig cfg{};

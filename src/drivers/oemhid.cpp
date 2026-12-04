@@ -577,7 +577,7 @@ constexpr std::array<uint8_t, 1> ONLY_READ = {CMD_READ};
 
 } // namespace
 
-TEST(requests_match_captures) {
+TEST_CASE("requests_match_captures") {
     // ATK X1 Pro Max cable (OpenMouse captures/atk-x1-pro-max).
     CHECK(vec(frame(CMD_CIDMID, 0, 0, {})) == hex("08 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3d"));
     CHECK(vec(frame(CMD_READ, 0x0C, 4, {})) == hex("08 08 00 00 0c 04 00 00 00 00 00 00 00 00 00 00 35"));
@@ -587,7 +587,7 @@ TEST(requests_match_captures) {
     CHECK(vec(frame(CMD_WRITE, 0x00, 2, bytes({0x02, 0x53}))) == hex("08 07 00 00 00 02 02 53 00 00 00 00 00 00 00 00 ef"));
 }
 
-TEST(replies_decode) {
+TEST_CASE("replies_decode") {
     const Vec id = util::must(parse(hex("08 10 00 00 00 03 02 27 2c 00 00 00 00 00 00 00 e5"), ONLY_CIDMID));
     CHECK_EQ(util::must(model(id[0], id[1])).name, "ATK X1 Pro Max");
 
@@ -607,7 +607,7 @@ TEST(replies_decode) {
 
 // Every model and port is in data/mice.toml under this family.
 // CID/MID models have no product id there; ATK ones use ATK's vid.
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     const auto vid_of = [](std::string_view name) { return name.starts_with("ATK") ? VID_ATK : VID_COMPX; };
     for (const ModelId& x : MODELS) {
         const Spec& s = *x.spec;
@@ -644,7 +644,7 @@ TEST(catalogue_agrees) {
     }
 }
 
-TEST(bad_checksum_or_status_rejected) {
+TEST_CASE("bad_checksum_or_status_rejected") {
     Vec r = hex("08 08 00 00 0c 04 0f 0f 00 37 00 00 00 00 00 00 e0");
     CHECK(parse(r, ONLY_READ).has_value());
     CHECK(!parse(r, ONLY_BATTERY));
@@ -656,7 +656,7 @@ TEST(bad_checksum_or_status_rejected) {
     CHECK(!parse(r, ONLY_READ));
 }
 
-TEST(step50_stages) {
+TEST_CASE("step50_stages") {
     // X1 Pro Max (PAW3950): 0f 0f 00 37 = 800, 17 17 00 27 = 1200.
     CHECK(unpack_stage(Codec::Step50, bytes({0x0F, 0x0F, 0x00, 0x37})) == std::optional<uint32_t>(800));
     CHECK(unpack_stage(Codec::Step50, bytes({0x17, 0x17, 0x00, 0x27})) == std::optional<uint32_t>(1200));
@@ -667,7 +667,7 @@ TEST(step50_stages) {
     }
 }
 
-TEST(ten_stages) {
+TEST_CASE("ten_stages") {
     // Pulsar CrazyLight: 800 DPI = raw 0x4f, flags 0.
     CHECK((pack_stage(Codec::Ten, 800) == std::array<uint8_t, 4>{0x4F, 0x4F, 0x00, 0xB7}));
     // 10,050 switches to the 50s range (mode bit 1 on both axes).
@@ -677,7 +677,7 @@ TEST(ten_stages) {
     }
 }
 
-TEST(dpi_lists) {
+TEST_CASE("dpi_lists") {
     const std::vector<uint32_t> v = dpi_values(X1_PRO_MAX);
     CHECK((v.size() >= 2 && v[0] == 50 && v[1] == 100));
     CHECK((std::ranges::find(v, 30000u) != v.end() && std::ranges::find(v, 30100u) != v.end() && std::ranges::find(v, 30050u) == v.end()));
@@ -690,7 +690,7 @@ TEST(dpi_lists) {
     CHECK_EQ(dpi_values(A9_PLUS_NK)[0], 100u);
 }
 
-TEST(ports_and_access) {
+TEST_CASE("ports_and_access") {
     CHECK(util::must(port(VID_ATK, 0x101B)).spec == nullptr);
     CHECK_EQ(util::must(util::must(port(VID_COMPX, 0xF50F)).spec).name, "Lamzu Atlantis");
     CHECK(util::must(port(VID_COMPX, 0xF58A)).access == Access::ReadOnly);

@@ -549,7 +549,7 @@ Vec emp() {
 
 } // namespace
 
-TEST(checksum_sum) {
+TEST_CASE("checksum_sum") {
     CHECK_EQ(checksum(bytes({0x06, 0x03, 0xFF, 0x00, 0x00})), 0x0108);
     const Vec ff(300, 0xFF);
     CHECK_EQ(checksum(ff), static_cast<uint16_t>(0xFF * 298));
@@ -563,7 +563,7 @@ TEST(checksum_sum) {
     CHECK(!sum_ok(b));
 }
 
-TEST(frames) {
+TEST_CASE("frames") {
     CHECK((control_frame(3, REQ_SETTINGS) == std::array<uint8_t, 3>{0x04, 0x03, 0x80}));
     CHECK(parse_status(bytes({0x04, 0x01, 0x80})) == std::optional<Status>(Status::Ok));
     CHECK(parse_status(bytes({0x04, 0x03, 0x00})) == std::optional<Status>(Status::Busy));
@@ -577,21 +577,21 @@ TEST(frames) {
     CHECK(parse_fw(bytes({0x09, 0x06, 105})) == std::nullopt);
 }
 
-TEST(decode_xtd) {
+TEST_CASE("decode_xtd") {
     const Settings s = util::must(decode(xtd(), model(0x2E22), 2));
     CHECK_EQ(s.stage, 1u);
     CHECK_EQ(s.dpi, 800u);
     CHECK_EQ(s.rate_hz, 1000u);
 }
 
-TEST(decode_emp) {
+TEST_CASE("decode_emp") {
     const Settings s = util::must(decode(emp(), model(0x2E24), 0));
     CHECK_EQ(s.stage, 4u);
     CHECK_EQ(s.dpi, 500u);
     CHECK_EQ(s.rate_hz, 500u);
 }
 
-TEST(decode_rejects) {
+TEST_CASE("decode_rejects") {
     const Model& m = model(0x2E22);
     enum class Reseal { No, Yes };
     const auto check = [&](auto f, Reseal reseal) {
@@ -617,7 +617,7 @@ TEST(decode_rejects) {
     CHECK(!decode(std::span<const uint8_t>(), m, 2));
 }
 
-TEST(scales) {
+TEST_CASE("scales") {
     CHECK_EQ(SCALE_XTD.raw(800), 16);
     CHECK_EQ(SCALE_XTD.raw(850), 16);
     CHECK_EQ(SCALE_XTD.raw(50'000), 164);
@@ -628,7 +628,7 @@ TEST(scales) {
     CHECK_EQ(SCALE_EMP.dpi(0x77), 12'000u);
 }
 
-TEST(dpi_changes_active_stage_only) {
+TEST_CASE("dpi_changes_active_stage_only") {
     const Model& m = model(0x2E22);
     Vec b = xtd();
     const Settings s = util::must(decode(b, m, 2));
@@ -641,7 +641,7 @@ TEST(dpi_changes_active_stage_only) {
     CHECK_EQ(util::must(decode(b, m, 2)).dpi, 1200u);
 }
 
-TEST(emp_dpi_and_rate) {
+TEST_CASE("emp_dpi_and_rate") {
     const Model& m = model(0x2E24);
     Vec b = emp();
     const Settings s = util::must(decode(b, m, 0));
@@ -655,7 +655,7 @@ TEST(emp_dpi_and_rate) {
     CHECK_EQ(s2.rate_hz, 1000u);
 }
 
-TEST(rate_nearest) {
+TEST_CASE("rate_nearest") {
     const Model& m = model(0x2E22);
     Vec b = xtd();
     encode_rate(b, m, 300);
@@ -663,13 +663,13 @@ TEST(rate_nearest) {
     CHECK(sum_ok(b));
 }
 
-TEST(iface_token) {
+TEST_CASE("iface_token") {
     CHECK(usb_iface(R"(\\?\HID#VID_1E7D&PID_2E22&MI_00&Col02#x)") == std::optional<std::string>("00"));
     CHECK(usb_iface(R"(\\?\hid#vid_1e7d&pid_2e22#x)") == std::nullopt);
     CHECK(usb_iface("&mi_") == std::nullopt);
 }
 
-TEST(models_consistent) {
+TEST_CASE("models_consistent") {
     for (size_t i = 0; i < MODELS.size(); i++) {
         const Model& m = MODELS[i];
         CHECK(std::ranges::all_of(MODELS.subspan(i + 1), [&](const Model& o) { return o.pid != m.pid; }));
@@ -681,7 +681,7 @@ TEST(models_consistent) {
 }
 
 // Every row is in data/mice.toml with the same DPI and rates.
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     for (const Model& m : MODELS) {
         const devices::Model* c = devices::listed_as(VID, m.pid, m.name);
         CHECK(c != nullptr);

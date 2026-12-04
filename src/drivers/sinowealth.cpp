@@ -554,7 +554,7 @@ Vec block() {
 
 } // namespace
 
-TEST(decode_layout) {
+TEST_CASE("decode_layout") {
     const Config c = util::must(decode(block(), 0x04, 0x11));
     CHECK(c.sensor == Sensor::Pmw3360);
     CHECK_EQ(c.rate_hz, 1000u);
@@ -563,7 +563,7 @@ TEST(decode_layout) {
     CHECK_EQ(c.xy, false);
 }
 
-TEST(decode_skips_disabled_slots) {
+TEST_CASE("decode_skips_disabled_slots") {
     // Slot 0 off, stage 1 = slot 1.
     Vec b = block();
     b[AT_DISABLED] = 0xC1;
@@ -571,7 +571,7 @@ TEST(decode_skips_disabled_slots) {
     CHECK_EQ(util::must(decode(b, 0x04, 0x11)).slot, 1u);
 }
 
-TEST(decode_rejects) {
+TEST_CASE("decode_rejects") {
     const auto check = [](auto f) {
         Vec b = block();
         f(b);
@@ -588,7 +588,7 @@ TEST(decode_rejects) {
     CHECK(!decode(block(), 0x06, 0x11));
 }
 
-TEST(sensor_encoding) {
+TEST_CASE("sensor_encoding") {
     CHECK_EQ(sensor::dpi(Sensor::Pmw3360, 7), 800u);
     CHECK_EQ(sensor::dpi(Sensor::Pmw3389, 8), 800u);
     CHECK_EQ(sensor::raw(Sensor::Pmw3327, 1600), 15);
@@ -598,7 +598,7 @@ TEST(sensor_encoding) {
     CHECK_EQ(sensor::raw(Sensor::Pmw3360, 1650), 15);
 }
 
-TEST(dpi_changes_active_slot_only) {
+TEST_CASE("dpi_changes_active_slot_only") {
     Vec b = block();
     const Config c = util::must(decode(b, 0x04, 0x11));
     encode_dpi(b, c, 1200);
@@ -607,7 +607,7 @@ TEST(dpi_changes_active_slot_only) {
     CHECK(b == want);
 }
 
-TEST(dpi_xy_sets_both) {
+TEST_CASE("dpi_xy_sets_both") {
     Vec b = block();
     b[AT_RATE] |= FLAG_XY;
     const std::array<uint8_t, 4> st = {3, 3, 7, 9};
@@ -618,7 +618,7 @@ TEST(dpi_xy_sets_both) {
     CHECK((Vec(b.begin() + AT_DPI, b.begin() + AT_DPI + 4) == Vec{3, 3, 19, 19}));
 }
 
-TEST(rate_keeps_flags) {
+TEST_CASE("rate_keeps_flags") {
     Vec b = block();
     b[AT_RATE] = FLAG_XY | 0x4;
     encode_rate(b, 500);
@@ -627,7 +627,7 @@ TEST(rate_keeps_flags) {
     CHECK_EQ(b[AT_RATE], 0x82);
 }
 
-TEST(zeroed_tail_is_not_written) {
+TEST_CASE("zeroed_tail_is_not_written") {
     Vec b = block();
     CHECK(tail_intact(b, 131));
     std::fill(b.begin() + TAIL_AT, b.end(), uint8_t{0});
@@ -635,7 +635,7 @@ TEST(zeroed_tail_is_not_written) {
     CHECK(!tail_intact(std::span(b).first(10), 131));
 }
 
-TEST(seal_header_only) {
+TEST_CASE("seal_header_only") {
     Vec b = block();
     seal(b, 0x04, 0x11, 131);
     Vec want = block();
@@ -645,7 +645,7 @@ TEST(seal_header_only) {
     CHECK((Vec(b.begin(), b.begin() + 4) == Vec{0x04, 0x21, 0x00, 115}));
 }
 
-TEST(firmware_reply) {
+TEST_CASE("firmware_reply") {
     CHECK(parse_fw(bytes({0x05, 0x01, 'V', '1', '0', '3'})) == std::optional<std::string>("V103"));
     CHECK(parse_fw(bytes({0x05, 0x01, '3', '1', '1', '0'})) == std::optional<std::string>("3110"));
     CHECK(parse_fw(bytes({0x05, 0x01, 0, 0, 0, 0})) == std::nullopt);
@@ -653,7 +653,7 @@ TEST(firmware_reply) {
     CHECK(parse_fw(bytes({0x05, 0x01})) == std::nullopt);
 }
 
-TEST(models_unique) {
+TEST_CASE("models_unique") {
     for (size_t i = 0; i < MODELS.size(); i++) {
         const Model& a = MODELS[i];
         CHECK(std::ranges::all_of(MODELS.subspan(i + 1), [&](const Model& b) { return !(a.vid == b.vid && a.pid == b.pid && a.fw == b.fw); }));
@@ -662,7 +662,7 @@ TEST(models_unique) {
 }
 
 // Every row is in data/mice.toml under this family.
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     for (const Model& m : MODELS) {
         const devices::Model* c = devices::listed_as(m.vid, m.pid, m.name);
         CHECK(c != nullptr);

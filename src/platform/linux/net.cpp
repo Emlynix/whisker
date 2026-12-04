@@ -281,11 +281,11 @@ std::vector<uint8_t> bytes(std::string_view s) {
 
 } // namespace
 
-TEST(trailer_splits_off_the_body) {
+TEST_CASE("trailer_splits_off_the_body") {
     auto r = util::must(split_trailer(bytes("{\"a\":\n1}\n200\n")));
-    CHECK(r.status == 200 && r.location == std::nullopt && r.body == bytes("{\"a\":\n1}"));
+    CHECK((r.status == 200 && r.location == std::nullopt && r.body == bytes("{\"a\":\n1}")));
     r = util::must(split_trailer(bytes("\n302\nhttps://x/y")));
-    CHECK(r.status == 302 && r.location == std::optional<std::string>("https://x/y"));
+    CHECK((r.status == 302 && r.location == std::optional<std::string>("https://x/y")));
     CHECK(!split_trailer(bytes("\n000\n")));
     CHECK(!split_trailer(bytes("x")));
 }

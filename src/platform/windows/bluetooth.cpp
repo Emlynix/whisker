@@ -126,8 +126,8 @@ std::optional<std::string> name(std::string_view address) {
 
 #include "test.hpp"
 
-// Hardware probe: `tests.exe --ignored bt_battery`.
-TEST_IGNORED(bt_battery) {
+// Hardware probe: `whisker_tests --no-skip --test-case=bt_battery*`.
+TEST_CASE("bt_battery" * doctest::skip()) {
     const auto b = platform::bluetooth::battery("B66B18D71E00");
     const auto n = platform::bluetooth::name("B66B18D71E00");
     // Rust `{:?}` of the two options.

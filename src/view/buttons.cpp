@@ -813,7 +813,7 @@ namespace {
 
 using namespace view::buttons;
 
-TEST(button_names_fit_their_column) {
+TEST_CASE("button_names_fit_their_column") {
     const float room = name_w(view::CW - ART_W - 1.0f);
     for (const i18n::Lang lang : i18n::LANG_ALL) {
         i18n::with_lang(lang, [&] {

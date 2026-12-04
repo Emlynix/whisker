@@ -177,11 +177,11 @@ std::optional<std::string> name(std::string_view address) {
 
 using namespace platform::bluetooth;
 
-TEST(address_gets_colons) {
+TEST_CASE("address_gets_colons") {
     CHECK_EQ(colon_address("b66b18d71e00"), "B6:6B:18:D7:1E:00");
 }
 
-TEST(no_bluez_is_none) {
+TEST_CASE("no_bluez_is_none") {
     CHECK(battery("000000000000") == std::nullopt);
 }
 

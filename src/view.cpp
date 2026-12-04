@@ -2482,7 +2482,7 @@ using RateValue = std::pair<std::string, std::string_view>;
 
 } // namespace
 
-TEST(battery_notes_fit_under_the_bar) {
+TEST_CASE("battery_notes_fit_under_the_bar") {
     // The narrowest battery cell: the Overview strip with all its cells.
     const float w = CW / static_cast<float>(OVERVIEW_CELLS) - 2.0f * STAT_PAD_X;
     for (const i18n::Lang lang : i18n::LANG_ALL) {
@@ -2497,7 +2497,7 @@ TEST(battery_notes_fit_under_the_bar) {
     }
 }
 
-TEST(long_mouse_name_wraps_in_two_lines) {
+TEST_CASE("long_mouse_name_wraps_in_two_lines") {
     constexpr float W = 124.0f; // sidebar name width
     const auto [first, second] = name_lines("Logitech Marathon Mouse/Performance Plus M705", W, Size::Caption);
     CHECK_EQ(first, "Logitech Marathon");
@@ -2511,7 +2511,7 @@ TEST(long_mouse_name_wraps_in_two_lines) {
     CHECK(name_lines(long_, W, Size::Caption) == Lines(std::string(long_), std::nullopt));
 }
 
-TEST(rate_card_keeps_the_last_measurement) {
+TEST_CASE("rate_card_keeps_the_last_measurement") {
     // Before any motion: a hint, not a loading skeleton.
     CHECK(rate_value(std::nullopt) == RateValue(std::string(), tr(T::MoveMouse)));
     CHECK(rate_value(125) == RateValue("125 Hz", tr(T::MeasuredMoving)));

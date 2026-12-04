@@ -48,7 +48,7 @@ pub fn build(b: *std.Build) void {
 
     // The library an edition links: everything but `main`.
     const core = b.addLibrary(.{ .name = "whisker_core", .linkage = .static, .root_module = module(b, target, optimize, .without) });
-    core.installHeadersDirectory(b.path("src"), "", .{ .include_extensions = &.{ ".hpp", ".inc" } });
+    core.installHeadersDirectory(b.path("src"), "", .{ .include_extensions = &.{ ".hpp", ".inc", ".h" } });
     b.installArtifact(core);
 
     const exe = b.addExecutable(.{ .name = "whisker", .root_module = shell(b, target, optimize) });

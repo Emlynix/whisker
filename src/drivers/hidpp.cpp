@@ -617,7 +617,7 @@ std::vector<uint8_t> vec(std::span<const uint8_t> s) {
 
 } // namespace
 
-TEST(firmware_is_the_main_application) {
+TEST_CASE("firmware_is_the_main_application") {
     // getFwInfo replies of an M705: bootloader first, then the application.
     const std::array<uint8_t, 8> boot = {1, 'B', 'O', 'T', 0x59, 0x00, 0x00, 0x10};
     const std::array<uint8_t, 8> app = {0, 'R', 'Q', 'M', 0x17, 0x01, 0x00, 0x19};
@@ -626,7 +626,7 @@ TEST(firmware_is_the_main_application) {
     CHECK(main_firmware(std::span(app).first(4)) == std::nullopt);
 }
 
-TEST(details_name_features_and_who_is_in_charge) {
+TEST_CASE("details_name_features_and_who_is_in_charge") {
     const std::array<std::pair<uint8_t, uint16_t>, 3> list = {{{0, 0x0000}, {1, 0x0001}, {0x0B, 0x8100}}};
     CHECK_EQ(features_text(list), "features (index:id): 00:0000, 01:0001, 0B:8100");
     // Issue #2: a G502 X in onboard mode ignores the rate we set.
@@ -635,13 +635,13 @@ TEST(details_name_features_and_who_is_in_charge) {
     CHECK_EQ(onboard_text(7), "onboard mode value 7");
 }
 
-TEST(request_layout) {
+TEST_CASE("request_layout") {
     const std::array<uint8_t, 3> params = {0, 0x06, 0x40};
     const auto f = request(1, 0x05, tag(3, 0x0A), params);
     CHECK((vec(std::span(f).first(7)) == std::vector<uint8_t>{0x11, 0x01, 0x05, 0x3A, 0x00, 0x06, 0x40}));
 }
 
-TEST(reply_ok_error_and_noise) {
+TEST_CASE("reply_ok_error_and_noise") {
     std::array<uint8_t, 20> ok{};
     const std::array<uint8_t, 6> head = {0x11, 0x01, 0x05, 0x2A, 0x00, 0x03};
     std::ranges::copy(head, ok.begin());
@@ -657,7 +657,7 @@ TEST(reply_ok_error_and_noise) {
     CHECK(parse_reply(other, 1, 5, 0x2A) == std::nullopt);
 }
 
-TEST(an_old_style_error_answers_only_its_own_request) {
+TEST_CASE("an_old_style_error_answers_only_its_own_request") {
     // HID++ 1.0 error: 10 | device | 8F | feature | tag | code.
     const std::array<uint8_t, 7> err = {0x10, 0x01, 0x8F, 0x05, 0x2A, 0x02, 0x00};
     const auto e = parse_reply(err, 1, 5, 0x2A);
@@ -666,7 +666,7 @@ TEST(an_old_style_error_answers_only_its_own_request) {
     CHECK(parse_reply(err, 1, 6, 0x2A) == std::nullopt);
 }
 
-TEST(a_ping_needs_its_own_echo) {
+TEST_CASE("a_ping_needs_its_own_echo") {
     CHECK(ping_ok(std::array<uint8_t, 3>{4, 5, PING_DATA}));
     // Another program's ping, or a HID++ 1.0 device.
     CHECK(!ping_ok(std::array<uint8_t, 3>{4, 5, 0x11}));
@@ -674,7 +674,7 @@ TEST(a_ping_needs_its_own_echo) {
     CHECK(!ping_ok(std::array<uint8_t, 1>{4}));
 }
 
-TEST(a_silent_device_is_no_fallback) {
+TEST_CASE("a_silent_device_is_no_fallback") {
     constexpr uint8_t MOUSE = 3;
     // The name feature answered: its type decides.
     CHECK(fit_of(std::optional<uint8_t>(MOUSE)) == std::optional(Fit::Pointer));
@@ -763,7 +763,7 @@ static_assert(Wire<FakeMouse>);
 
 } // namespace
 
-TEST(late_replies_are_not_taken_for_the_next_request) {
+TEST_CASE("late_replies_are_not_taken_for_the_next_request") {
     for (bool late : {false, true}) {
         auto d = HidppTest::on(FakeMouse::new_(late), 1);
         CHECK(HidppTest::ping(d));
@@ -775,21 +775,21 @@ TEST(late_replies_are_not_taken_for_the_next_request) {
     }
 }
 
-TEST(a_prompt_mouse_gets_one_request_per_call) {
+TEST_CASE("a_prompt_mouse_gets_one_request_per_call") {
     auto d = HidppTest::on(FakeMouse::new_(false), 1);
     const size_t before = HidppTest::ch(d).writes;
     CHECK(HidppTest::feature(d, F_NAME) == std::optional<uint8_t>(3));
     CHECK_EQ(HidppTest::ch(d).writes, before + 1);
 }
 
-TEST(dpi_list_range_and_discrete) {
+TEST_CASE("dpi_list_range_and_discrete") {
     const std::array<uint8_t, 8> range = {0x00, 0xC8, 0xE0, 0x32, 0x3E, 0x80, 0, 0};
     CHECK(parse_dpi_list(range) == std::optional<DpiRange>(dpi_range::Steps{200, 16000, 50}));
     const std::array<uint8_t, 8> list = {0x01, 0x90, 0x03, 0x20, 0x06, 0x40, 0, 0};
     CHECK(parse_dpi_list(list) == std::optional<DpiRange>(dpi_range::List{{400, 800, 1600}}));
 }
 
-TEST(keyboards_are_never_opened) {
+TEST_CASE("keyboards_are_never_opened") {
     constexpr uint8_t KEYBOARD = 0;
     constexpr uint8_t MOUSE = 3;
     CHECK(fit(MOUSE) == Fit::Pointer);
@@ -797,7 +797,7 @@ TEST(keyboards_are_never_opened) {
     CHECK(fit(std::nullopt) == Fit::Unknown);
 }
 
-TEST(rate_mask) {
+TEST_CASE("rate_mask") {
     // 1, 2, 4, 8 ms.
     CHECK((parse_rates(0b1000'1011) == std::vector<uint32_t>{125, 250, 500, 1000}));
 }

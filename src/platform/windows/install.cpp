@@ -254,7 +254,7 @@ bool uninstall(Origin origin) {
 namespace platform::install {
 namespace {
 
-TEST(cleanup_script_uses_full_paths_and_outer_quotes) {
+TEST_CASE("cleanup_script_uses_full_paths_and_outer_quotes") {
     const auto s = util::must(cleanup_script(path(R"(C:\Windows\System32)"), path(R"(C:\Users\a\AppData\Local\Programs\Whisker\Whisker.exe)"),
                                              path(R"(C:\Users\a\AppData\Local\Programs\Whisker)")));
     CHECK_EQ(
@@ -262,7 +262,7 @@ TEST(cleanup_script_uses_full_paths_and_outer_quotes) {
         R"(""C:\Windows\System32\ping.exe" -n 3 127.0.0.1 >nul & del /f /q "C:\Users\a\AppData\Local\Programs\Whisker\Whisker.exe" & rmdir "C:\Users\a\AppData\Local\Programs\Whisker"")");
 }
 
-TEST(cleanup_script_rejects_cmd_metacharacters) {
+TEST_CASE("cleanup_script_rejects_cmd_metacharacters") {
     const path sys(R"(C:\Windows\System32)");
     CHECK(!cleanup_script(sys, path(R"(C:\Users\%x%\L.exe)"), path(R"(C:\Users\%x%)")).has_value());
     CHECK(!cleanup_script(sys, path(R"(C:\a"b\L.exe)"), path(R"(C:\a"b)")).has_value());

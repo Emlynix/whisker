@@ -360,7 +360,7 @@ std::string no_spaces(std::string_view s) {
     return out;
 }
 
-TEST(long_lines_wrap_so_all_of_the_text_is_seen) {
+TEST_CASE("long_lines_wrap_so_all_of_the_text_is_seen") {
     CHECK((wrap("short", ten) == Lines{"short"}));
     CHECK((wrap("", ten) == Lines{""}));
     // After a space where there is one.
@@ -372,11 +372,11 @@ TEST(long_lines_wrap_so_all_of_the_text_is_seen) {
     CHECK_EQ(no_spaces(concat(wrap(line, ten))), no_spaces(line));
 }
 
-TEST(wrapping_ends_even_when_nothing_fits) {
+TEST_CASE("wrapping_ends_even_when_nothing_fits") {
     CHECK((wrap("ab", [](std::string_view) { return false; }) == Lines{"a", "b"}));
 }
 
-TEST(report_lines_keep_short_lines_and_blank_ones) {
+TEST_CASE("report_lines_keep_short_lines_and_blank_ones") {
     CHECK((report_lines("### Title\n\n- one") == Lines{"### Title", "", "- one"}));
     const std::string long_(400, 'x');
     CHECK(report_lines(long_).size() > 1);

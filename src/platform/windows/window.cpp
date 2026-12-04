@@ -622,14 +622,14 @@ void run() {
 // in a second process and reads that process' exit code.
 //
 // Both are ignored here: they create a real window and a tray icon.
-// Run them with `--ignored exit_after_a_frame`.
+// Run them with `--no-skip --test-case=exit_after_a_frame*`.
 
 namespace platform::window {
 namespace {
 
 // Set only in the child, which paints a frame and then exits.
 constexpr std::string_view CHILD_VAR = "WHISKER_EXIT_CHILD";
-constexpr std::string_view CHILD_TEST = "child_paints_and_exits";
+constexpr std::string_view CHILD_ARG = "--test-case=child_paints_and_exits";
 // The child found no window to draw in, so there was nothing to check.
 constexpr int SKIPPED = 7;
 constexpr std::chrono::seconds CHILD_LIMIT{30};
@@ -652,7 +652,7 @@ Hooks stubs() {
 
 // A window that drew one frame, which is what makes Direct2D build the
 // software render target the bug needs, then quits like the app does.
-TEST_IGNORED(child_paints_and_exits) {
+TEST_CASE("child_paints_and_exits" * doctest::skip()) {
     if (std::getenv(std::string(CHILD_VAR).c_str()) == nullptr) {
         return;
     }
@@ -670,7 +670,7 @@ TEST_IGNORED(child_paints_and_exits) {
     std::exit(0);
 }
 
-TEST_IGNORED(exit_after_a_frame_releases_the_drawing) {
+TEST_CASE("exit_after_a_frame_releases_the_drawing" * doctest::skip()) {
     const auto exe = current_exe();
     CHECK(exe.has_value());
     if (!exe) {
@@ -679,7 +679,7 @@ TEST_IGNORED(exit_after_a_frame_releases_the_drawing) {
     // The child inherits the variable; the parent drops it right after.
     const std::wstring var = wide(CHILD_VAR);
     SetEnvironmentVariableW(var.c_str(), L"1");
-    const std::string_view args[] = {"--ignored", CHILD_TEST};
+    const std::string_view args[] = {"--no-skip", CHILD_ARG};
     std::wstring line = win::command_line(*exe, args);
     STARTUPINFOW si = {};
     si.cb = sizeof(STARTUPINFOW);
@@ -706,7 +706,7 @@ TEST_IGNORED(exit_after_a_frame_releases_the_drawing) {
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     // Not 0 or SKIPPED: the drawing objects were still held when the process ended.
-    CHECK(code == 0 || code == static_cast<DWORD>(SKIPPED));
+    CHECK((code == 0 || code == static_cast<DWORD>(SKIPPED)));
 }
 
 } // namespace

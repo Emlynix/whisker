@@ -317,7 +317,7 @@ std::string_view trim_end_matches(std::string_view s, std::string_view p) {
 
 } // namespace
 
-TEST(notes_wrap_and_cap) {
+TEST_CASE("notes_wrap_and_cap") {
     std::vector<std::string> lines = note_lines("Short line.\n\n\n\n- second");
     CHECK((lines == std::vector<std::string>{"Short line.", "", "- second"}));
 
@@ -331,13 +331,13 @@ TEST(notes_wrap_and_cap) {
 
     // No spaces (CJK, a long URL): broken by characters.
     lines = note_lines(repeat("字", 100));
-    CHECK(lines.size() > 1 && std::all_of(lines.begin(), lines.end(), [](const std::string& l) {
+    CHECK((lines.size() > 1 && std::all_of(lines.begin(), lines.end(), [](const std::string& l) {
         return view::text_w(l, gfx::Size::Caption) <= NOTE_W;
-    }));
+    })));
     CHECK(note_lines("").empty());
 }
 
-TEST(cut_notes_are_flagged) {
+TEST_CASE("cut_notes_are_flagged") {
     CHECK(!notes_cut("Short line.\n\n- second"));
     CHECK(notes_cut(repeat("word ", 200)));
     // Exactly full: nothing cut.

@@ -58,7 +58,7 @@ void install() {
 
 using namespace platform::crash;
 
-TEST(lines_carry_the_crash_mark) {
+TEST_CASE("lines_carry_the_crash_mark") {
     for (const auto& [sig, line] : SIGNALS) {
         CHECK(line.starts_with(::log_::CRASH_MARK));
         CHECK(line.ends_with("\n"));

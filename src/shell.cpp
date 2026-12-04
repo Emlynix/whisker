@@ -137,7 +137,7 @@ Pointer title_bar() {
 
 using namespace shell;
 
-TEST(the_empty_title_bar_drags_and_its_buttons_click) {
+TEST_CASE("the_empty_title_bar_drags_and_its_buttons_click") {
     Pointer p = title_bar();
     CHECK(p.caption_at(300.0f, 10.0f));
     CHECK(!p.caption_at(780.0f, 10.0f)); // a button on the bar is no caption
@@ -152,6 +152,6 @@ TEST(the_empty_title_bar_drags_and_its_buttons_click) {
     CHECK(!p.down(780.0f, 10.0f).has_value());
     const Released r = p.up(780.0f, 10.0f);
     const auto* c = std::get_if<released::Click>(&r);
-    CHECK(c != nullptr && c->_0 == Act{view::act::WinClose{}});
+    CHECK((c != nullptr && c->_0 == Act{view::act::WinClose{}}));
 }
 #endif

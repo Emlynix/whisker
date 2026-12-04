@@ -287,7 +287,7 @@ std::vector<uint8_t> data(const std::array<uint8_t, REPORT_LEN>& f) {
 
 } // namespace
 
-TEST(parses_captured_status) {
+TEST_CASE("parses_captured_status") {
     const Status s = util::must(parse_status(hex(CAPTURED)));
     CHECK_EQ(s.battery, 60);
     CHECK_EQ(s.charge, Charge::Discharging);
@@ -296,32 +296,32 @@ TEST(parses_captured_status) {
     CHECK(vec(s.raw) == hex(CAPTURED));
 }
 
-TEST(rejects_missing_signature) {
+TEST_CASE("rejects_missing_signature") {
     auto r = hex(CAPTURED);
     r[8] = 0;
     CHECK(!parse_status(r).has_value());
 }
 
-TEST(full_charge_reads_100) {
+TEST_CASE("full_charge_reads_100") {
     auto r = hex(CAPTURED);
     r[0x13] = 2;
     CHECK_EQ(util::must(parse_status(r)).battery, 100);
 }
 
-TEST(dpi_frame_matches_verified_capture) {
+TEST_CASE("dpi_frame_matches_verified_capture") {
     // Frame sent and accepted by the mouse during protocol verification.
     const DpiConfig cfg{{6, 12, 22, 30, 51, 58}, 0x3F, 1};
     const auto expected = hex("0c 01 05 00 00 01 12 26 3f 07 00 0d 00 17 00 1f 00 34 00 3b 00 00 00 00 00 00 00 00 00 00 00 00 00");
     CHECK(vec(dpi_frame(cfg, 0)) == expected);
 }
 
-TEST(polling_frame_uses_interval) {
+TEST_CASE("polling_frame_uses_interval") {
     const auto f = polling_frame(PollingRate::Hz1000, 1);
     CHECK((vec(std::span(f).first(8)) == std::vector<uint8_t>{0x0c, 0x01, 0x07, 0x00, 0x01, 0x01, 0x01, 0x01}));
     CHECK_EQ(polling_frame(PollingRate::Hz125, 0)[7], 8);
 }
 
-TEST(steady_matches_live_test) {
+TEST_CASE("steady_matches_live_test") {
     // Sent to the mouse: it turned green after waking up.
     Lighting l;
     l.effect = Effect::Steady;
@@ -333,7 +333,7 @@ TEST(steady_matches_live_test) {
     CHECK((data(f) == std::vector<uint8_t>{0x03, 0x41, 0x00, 0xFF, 0x00}));
 }
 
-TEST(streaming_carries_direction) {
+TEST_CASE("streaming_carries_direction") {
     Lighting l;
     l.effect = Effect::Streaming;
     l.brightness = 2;
@@ -342,7 +342,7 @@ TEST(streaming_carries_direction) {
     CHECK((data(lighting_frame(l, 0)) == std::vector<uint8_t>{0x01, 0x22, 0x01}));
 }
 
-TEST(breathing_packs_colors) {
+TEST_CASE("breathing_packs_colors") {
     // Spec example: red + blue, brightness 4, speed 2.
     Lighting l;
     l.effect = Effect::Breathing;
@@ -352,7 +352,7 @@ TEST(breathing_packs_colors) {
     CHECK((data(lighting_frame(l, 0)) == std::vector<uint8_t>{0x02, 0x42, 0x02, 0xFF, 0, 0, 0, 0, 0xFF}));
 }
 
-TEST(breathing_caps_at_seven_colors) {
+TEST_CASE("breathing_caps_at_seven_colors") {
     Lighting l;
     l.effect = Effect::Breathing;
     l.breathing = std::vector<uint32_t>(9, 0x111111);
@@ -361,7 +361,7 @@ TEST(breathing_caps_at_seven_colors) {
     CHECK_EQ(f[DATA_OFFSET + 2], 7);
 }
 
-TEST(dpi_colors_frame_layout) {
+TEST_CASE("dpi_colors_frame_layout") {
     std::array<uint32_t, DPI_COLOR_SLOTS> c{};
     c[0] = 0xFF0000;
     c[1] = 0x00FF00;
@@ -371,7 +371,7 @@ TEST(dpi_colors_frame_layout) {
     CHECK((vec(std::span(f).subspan(7, 6)) == std::vector<uint8_t>{0xFF, 0, 0, 0, 0xFF, 0}));
 }
 
-TEST(single_value_frames) {
+TEST_CASE("single_value_frames") {
     CHECK(data(debounce_frame(12, 0)) == std::vector<uint8_t>{12});
     CHECK_EQ(debounce_frame(12, 0)[2], 0x0A);
     CHECK((data(lod_frame(Lod::Mm2, 0)) == std::vector<uint8_t>{2, 0}));
@@ -381,7 +381,7 @@ TEST(single_value_frames) {
     CHECK((data(power_frame(p, 0)) == std::vector<uint8_t>{6, 1}));
 }
 
-TEST(sensor_tables_match_vendor_app) {
+TEST_CASE("sensor_tables_match_vendor_app") {
     // Spot checks against the emulated vendor tables.
     const auto get = [](uint8_t id) -> const Sensor& {
         const auto it = std::ranges::find_if(SENSORS, [&](const Sensor& s) { return s.id == id; });
@@ -398,7 +398,7 @@ TEST(sensor_tables_match_vendor_app) {
     CHECK_EQ(get(0x70).values.size(), size_t{290});
 }
 
-TEST(dpi_table_bounds) {
+TEST_CASE("dpi_table_bounds") {
     CHECK_EQ(dpi_of(0), 200u);
     CHECK_EQ(dpi_of(58), 10000u);
 }

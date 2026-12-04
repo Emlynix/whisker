@@ -309,7 +309,7 @@ bool uninstall(Origin origin) {
 
 using namespace platform::install;
 
-TEST(exec_line_quotes_per_spec) {
+TEST_CASE("exec_line_quotes_per_spec") {
     const std::filesystem::path p = "/home/a b/whisker";
     CHECK(exec_line(p, "--tray") == std::optional<std::string>("\"/home/a b/whisker\" --tray"));
     // `$` escaped inside quotes, then the backslash doubled for the file.

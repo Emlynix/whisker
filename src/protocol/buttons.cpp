@@ -349,7 +349,7 @@ MacroEvent down(uint8_t k) {
 
 } // namespace
 
-TEST(spec_example_macro) {
+TEST_CASE("spec_example_macro") {
     // docs/protocol.md §5: slot 1, "A down, 172 ms, A up, 47 ms", once.
     auto actions = DEFAULT_ACTIONS;
     actions[3] = action::Macro{0, macro_mode::Times{1}};
@@ -363,7 +363,7 @@ TEST(spec_example_macro) {
            std::vector<uint8_t>{0x0C, 0x01, 0x0E, 0, 0, 0x01, 0x07, 0x01, 0x30, 0xAC, 0x04, 0xB0, 0x2F, 0x04}));
 }
 
-TEST(default_triples) {
+TEST_CASE("default_triples") {
     std::vector<std::array<uint8_t, 3>> t;
     for (const Action& a : DEFAULT_ACTIONS) {
         t.push_back(a.triple(0));
@@ -372,7 +372,7 @@ TEST(default_triples) {
     CHECK(t == want);
 }
 
-TEST(long_macro_is_chunked) {
+TEST_CASE("long_macro_is_chunked") {
     const MacroEvent e{ev::Key{0x04, Edge::Down}, 10};
     const auto seq = zero();
     const std::vector<MacroEvent> events(10, e);
@@ -385,7 +385,7 @@ TEST(long_macro_is_chunked) {
     CHECK_EQ(f[1][6], 6);
 }
 
-TEST(shared_macro_gets_one_slot) {
+TEST_CASE("shared_macro_gets_one_slot") {
     auto actions = DEFAULT_ACTIONS;
     actions[3] = action::Macro{4, macro_mode::Toggle{}};
     actions[4] = action::Macro{4, macro_mode::WhileHeld{}};
@@ -396,7 +396,7 @@ TEST(shared_macro_gets_one_slot) {
     CHECK_EQ(frames[4][9], 0x11);
 }
 
-TEST(stored_triples_roundtrip) {
+TEST_CASE("stored_triples_roundtrip") {
     const std::array<Action, 7> all = {
         Action{action::Disable{}},
         Action{action::Fire{50, 3}},
@@ -411,7 +411,7 @@ TEST(stored_triples_roundtrip) {
     }
 }
 
-TEST(balance_releases_held_keys) {
+TEST_CASE("balance_releases_held_keys") {
     // Alt held (Alt+Tab left the window), A pressed and released.
     const MacroEvent alt{ev::Mods{0x04, Edge::Down}, 5};
     const MacroEvent a_up{ev::Key{0x04, Edge::Up}, 5};
@@ -420,7 +420,7 @@ TEST(balance_releases_held_keys) {
     CHECK((out[3] == MacroEvent{ev::Mods{0x04, Edge::Up}, 0}));
 }
 
-TEST(balance_keeps_room_under_cap) {
+TEST_CASE("balance_keeps_room_under_cap") {
     std::vector<MacroEvent> full;
     for (size_t i = 0; i < MACRO_MAX_EVENTS; i++) {
         full.push_back(down(static_cast<uint8_t>(0x04 + i % 20)));
@@ -430,14 +430,14 @@ TEST(balance_keeps_room_under_cap) {
     CHECK(held_presses(out).empty());
 }
 
-TEST(sanitize_bounds_values) {
+TEST_CASE("sanitize_bounds_values") {
     CHECK((Action{action::Fire{0, 1}}.sanitized() == Action{action::Fire{FIRE_MIN_MS, 1}}));
     CHECK((Action{action::Key{0xFF, 0xF0}}.sanitized() == Action{action::Disable{}}));
     CHECK((Action{action::Mouse{0x40}}.sanitized() == Action{action::Disable{}}));
     CHECK((Action{action::Mouse{MB_BACK}}.sanitized() == Action{action::Mouse{MB_BACK}}));
 }
 
-TEST(event_roundtrip_and_delay_clamp) {
+TEST_CASE("event_roundtrip_and_delay_clamp") {
     const MacroEvent e{ev::MoveY{-5}, 9999};
     const MacroEvent d = util::must(MacroEvent::decode(e.encode()));
     CHECK((d == MacroEvent{ev::MoveY{-5}, DELAY_MAX_MS}));

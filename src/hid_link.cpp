@@ -334,22 +334,22 @@ std::vector<uint8_t> ids_of(std::initializer_list<uint8_t> d) {
 
 } // namespace
 
-TEST(address_from_ble_hid_path) {
+TEST_CASE("address_from_ble_hid_path") {
     const std::string_view p = R"(\\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&02045e_pid&0040_rev&0300_b66b18d71e00&col01#a&1&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})";
     CHECK(bt_address(p) == std::optional<std::string>("B66B18D71E00"));
 }
 
-TEST(usb_path_has_no_address) {
+TEST_CASE("usb_path_has_no_address") {
     const std::string_view p = R"(\\?\hid#vid_248a&pid_5b2f&mi_00#a&2736500e&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})";
     CHECK(bt_address(p) == std::nullopt);
 }
 
-TEST(ids_from_mouse_descriptor) {
+TEST_CASE("ids_from_mouse_descriptor") {
     CHECK((report_ids(MOUSE_DESC) == std::vector<uint8_t>{2, 5}));
     CHECK(ids_of({0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0xC0}).empty());
 }
 
-TEST(ids_from_garbage_never_panic) {
+TEST_CASE("ids_from_garbage_never_panic") {
     CHECK(ids_of({0x85}).empty());
     CHECK(ids_of({0xFE}).empty());
     CHECK(ids_of({0xFE, 0xFF, 0x00}).empty());
@@ -363,8 +363,8 @@ TEST(ids_from_garbage_never_panic) {
     }
 }
 
-// Hardware probe: `tests --ignored print_mouse_devices`.
-TEST_IGNORED(print_mouse_devices) {
+// Hardware probe: `whisker_tests --no-skip --test-case=print_mouse_devices*`.
+TEST_CASE("print_mouse_devices" * doctest::skip()) {
     const auto opt = [](std::optional<uint8_t> v) { return v ? std::to_string(*v) : std::string("None"); };
     for (const HidDevice& d : mouse_devices()) {
         std::printf("%04x:%04x %s\n", d.info.vid, d.info.pid, d.info.product.c_str());
@@ -382,8 +382,8 @@ TEST_IGNORED(print_mouse_devices) {
     }
 }
 
-// Hardware probe: `tests --ignored print_mice`.
-TEST_IGNORED(print_mice) {
+// Hardware probe: `whisker_tests --no-skip --test-case=print_mice*`.
+TEST_CASE("print_mice" * doctest::skip()) {
     for (const DeviceInfo& m : list_mice()) {
         std::printf("%04x:%04x v%04x %s %s %s\n", m.vid, m.pid, m.version, m.manufacturer.c_str(), m.product.c_str(), m.serial.c_str());
     }

@@ -110,7 +110,7 @@ void stop() {
 namespace app::watch {
 namespace {
 
-TEST(five_silent_seconds_are_one_hang) {
+TEST_CASE("five_silent_seconds_are_one_hang") {
     Watch w;
     CHECK(w.tick(true) == std::nullopt);
     for (uint32_t i = 1; i < LIMIT; i++) {
@@ -124,7 +124,7 @@ TEST(five_silent_seconds_are_one_hang) {
     CHECK(w.tick(true) == std::nullopt);
 }
 
-TEST(a_short_stall_is_nothing) {
+TEST_CASE("a_short_stall_is_nothing") {
     Watch w;
     CHECK(w.tick(false) == std::nullopt);
     CHECK(w.tick(false) == std::nullopt);

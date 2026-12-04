@@ -173,14 +173,14 @@ double contrast(Color a, Color b) {
 
 } // namespace
 
-TEST(contrast_ratio_matches_wcag) {
+TEST_CASE("contrast_ratio_matches_wcag") {
     CHECK(std::abs(contrast(Color::rgb(0x000000), Color::rgb(0xffffff)) - 21.0) < 0.01);
     CHECK(std::abs(contrast(Color::rgb(0x777777), Color::rgb(0xffffff)) - 4.48) < 0.01);
 }
 
 // Text tokens of every theme pass WCAG AA (4.5:1) on every surface
 // text sits on; so do accent text and labels on the accent fill.
-TEST(text_tokens_pass_wcag_aa) {
+TEST_CASE("text_tokens_pass_wcag_aa") {
     constexpr double AA = 4.5;
     const auto check = [&](const Theme& t, const char* what, Color fg, Color bg) {
         const double r = contrast(fg, bg);

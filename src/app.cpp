@@ -4030,7 +4030,7 @@ namespace {
     return ::theme::current().good;
 }
 
-TEST(coarse_battery_is_approximate) {
+TEST_CASE("coarse_battery_is_approximate") {
     // M705 reports 50 % as one of four steps: no warning colour.
     View v = initial_view(AppConfig{}, false);
     v.connected = true;
@@ -4049,7 +4049,7 @@ TEST(coarse_battery_is_approximate) {
     CHECK(::view::battery_color(v) != th_good());
 }
 
-TEST(coarse_battery_has_no_life_estimate) {
+TEST_CASE("coarse_battery_has_no_life_estimate") {
     // Four battery steps give no usable runtime estimate.
     View v = initial_view(AppConfig{}, false);
     v.connected = true;
@@ -4065,7 +4065,7 @@ TEST(coarse_battery_has_no_life_estimate) {
     CHECK_EQ(::view::battery_hint(v), "");
 }
 
-TEST(switching_to_driverless_mouse_drops_old_battery) {
+TEST_CASE("switching_to_driverless_mouse_drops_old_battery") {
     // Lionel was connected at 56 %, then "other mouse" is chosen.
     View v = initial_view(AppConfig{}, false);
     v.connected = true;
@@ -4080,7 +4080,7 @@ TEST(switching_to_driverless_mouse_drops_old_battery) {
     CHECK_EQ(v.battery, 0);
 }
 
-TEST(late_events_of_previous_driver_are_ignored) {
+TEST_CASE("late_events_of_previous_driver_are_ignored") {
     const Event lionel_status = ::mouse::event::Offline{};
     CHECK(!belongs_to(lionel_status, ::mouse::target::Nothing{}));
     const Event basic = ::mouse::event::Basic{::drivers::Reading{}};
@@ -4098,7 +4098,7 @@ DeviceInfo lionel() {
     return d;
 }
 
-TEST(detect_cancel_keeps_mouse_or_settles_first_run) {
+TEST_CASE("detect_cancel_keeps_mouse_or_settles_first_run") {
     // Later: Cancel leaves the chosen mouse alone.
     CHECK(cancel_choice(DetectStep::Found, "whiteshark/lionel") == std::nullopt);
     // First run: Cancel means "other mouse", so the question isn't repeated.
@@ -4116,14 +4116,14 @@ DeviceInfo device_of(std::string_view id) {
     return d;
 }
 
-TEST(detect_preselects_the_current_mouse) {
+TEST_CASE("detect_preselects_the_current_mouse") {
     const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
     Detect d = detect_state(mice, "corsair/katar-pro", std::nullopt, "");
     const auto [b, k] = util::must(locate("corsair/katar-pro"));
     CHECK_EQ(d.brand, b);
     CHECK_EQ(d.model, k);
     CHECK(d.chip == size_t{1});
-    CHECK(d.found[1].current && !d.found[0].current);
+    CHECK((d.found[1].current && !d.found[0].current));
     CHECK_EQ(d.models[d.model].choice, "corsair/katar-pro");
 
     // Old id in the config: same place.
@@ -4147,12 +4147,12 @@ TEST(detect_preselects_the_current_mouse) {
     CHECK(d.chip == std::nullopt);
 }
 
-TEST(detect_lists_scroll_with_the_selection) {
+TEST_CASE("detect_lists_scroll_with_the_selection") {
     Detect d = detect_state({}, "steelseries/auto", std::nullopt, "");
     CHECK_EQ(d.step, DetectStep::List);
     // SteelSeries lists more models than fit.
     CHECK(d.models.size() > ::view::LIST_ROWS);
-    CHECK(d.model >= d.model_top && d.model < d.model_top + ::view::LIST_ROWS);
+    CHECK((d.model >= d.model_top && d.model < d.model_top + ::view::LIST_ROWS));
     detect_wheel(d, Pane::Models, 100);
     CHECK_EQ(d.model_top, 0u);
     for (size_t i = 0; i < d.models.size(); i++) {
@@ -4169,7 +4169,7 @@ TEST(detect_lists_scroll_with_the_selection) {
     CHECK_EQ(d.model_top, 0u);
 }
 
-TEST(detect_use_keeps_the_picked_device) {
+TEST_CASE("detect_use_keeps_the_picked_device") {
     const std::vector<DeviceInfo> mice = {device_of("corsair/katar-pro")};
     Detect d = detect_state(mice, std::nullopt, std::nullopt, "");
     const std::pair<uint16_t, uint16_t> usb{mice[0].vid, mice[0].pid};
@@ -4183,7 +4183,7 @@ TEST(detect_use_keeps_the_picked_device) {
     CHECK((detect_choice(d) == Choice{"corsair/auto", std::nullopt}));
 }
 
-TEST(detect_starts_on_the_detected_mice) {
+TEST_CASE("detect_starts_on_the_detected_mice") {
     const std::vector<DeviceInfo> one = {lionel()};
     Detect d = detect_state(one, std::nullopt, std::nullopt, "");
     CHECK_EQ(d.step, DetectStep::Found);
@@ -4195,7 +4195,7 @@ TEST(detect_starts_on_the_detected_mice) {
     CHECK_EQ(d.step, DetectStep::List);
 }
 
-TEST(detect_back_restores_the_detected_pick) {
+TEST_CASE("detect_back_restores_the_detected_pick") {
     const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
     const std::pair<uint16_t, uint16_t> usb{mice[1].vid, mice[1].pid};
     Detect d = detect_state(mice, std::nullopt, std::nullopt, "");
@@ -4212,7 +4212,7 @@ TEST(detect_back_restores_the_detected_pick) {
     CHECK((detect_choice(d) == Choice{"corsair/katar-pro", usb}));
 }
 
-TEST(detect_names_the_identified_mouse) {
+TEST_CASE("detect_names_the_identified_mouse") {
     constexpr uint16_t UNIFYING = 0xC52B;
     constexpr std::string_view M705 = "Logitech Marathon Mouse/Performance Plus M705";
     const Model& logi = util::must(::devices::by_id("logitech/auto"));
@@ -4238,7 +4238,7 @@ TEST(detect_names_the_identified_mouse) {
     CHECK(d.found[0].via == std::nullopt);
 }
 
-TEST(detect_use_needs_a_detected_pick) {
+TEST_CASE("detect_use_needs_a_detected_pick") {
     // The current mouse is not connected: nothing picked on step 1 yet.
     const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
     Detect d = detect_state(mice, "roccat/auto", std::nullopt, "");
@@ -4249,14 +4249,14 @@ TEST(detect_use_needs_a_detected_pick) {
     // Up / Down move among the detected mice; Tab is left to the focus.
     CHECK(detect_key(d, VK_DOWN));
     CHECK(d.chip == size_t{0});
-    CHECK(detect_key(d, VK_DOWN) && detect_key(d, VK_DOWN));
+    CHECK((detect_key(d, VK_DOWN) && detect_key(d, VK_DOWN)));
     CHECK(d.chip == size_t{1});
     CHECK(!detect_key(d, VK_TAB));
     // No list outline on step 1.
     CHECK(!d.keys);
 }
 
-TEST(scan_keeps_the_detected_mouse_picked) {
+TEST_CASE("scan_keeps_the_detected_mouse_picked") {
     const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
     Detect d = detect_state(mice, "whiteshark/lionel", std::nullopt, "");
     pick_found(d, 1);
@@ -4266,22 +4266,22 @@ TEST(scan_keeps_the_detected_mouse_picked) {
     // A scan reports the same mice, in another order.
     const std::vector<DeviceInfo> swapped = {mice[1], mice[0]};
     merge_detect(d, swapped, "whiteshark/lionel", std::nullopt, "");
-    CHECK(d.step == DetectStep::Found && d.chip == size_t{0} && d.brand == brand && d.model == model);
+    CHECK((d.step == DetectStep::Found && d.chip == size_t{0} && d.brand == brand && d.model == model));
     CHECK(detect_choice(d) == (Choice{"corsair/katar-pro", katar}));
 }
 
-TEST(scan_preselects_again_when_the_picked_mouse_is_gone) {
+TEST_CASE("scan_preselects_again_when_the_picked_mouse_is_gone") {
     const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
     Detect d = detect_state(mice, std::nullopt, std::nullopt, "");
     pick_found(d, 1);
 
     merge_detect(d, std::span(&mice[0], 1), std::nullopt, std::nullopt, "");
     // The mouse left is picked, as on opening.
-    CHECK(d.step == DetectStep::Found && d.chip == size_t{0});
+    CHECK((d.step == DetectStep::Found && d.chip == size_t{0}));
     CHECK(detect_choice(d) == (Choice{::devices::default_model().id, std::pair{mice[0].vid, mice[0].pid}}));
 }
 
-TEST(scan_keeps_the_browsing_of_the_lists) {
+TEST_CASE("scan_keeps_the_browsing_of_the_lists") {
     const std::vector<DeviceInfo> one = {lionel()};
     Detect d = detect_state(one, std::nullopt, std::nullopt, "");
     show_list(d);
@@ -4297,38 +4297,38 @@ TEST(scan_keeps_the_browsing_of_the_lists) {
     // One mouse more changes nothing of the browsing.
     CHECK((std::tuple{d.step, d.pane, d.brand, d.model, d.model_top} == browsed));
     // The detected pick is remembered for Back.
-    CHECK(d.chip == std::nullopt && d.kept == size_t{0});
+    CHECK((d.chip == std::nullopt && d.kept == size_t{0}));
     CHECK_EQ(d.found.size(), size_t{2});
 }
 
-TEST(a_dialog_that_opened_with_nothing_takes_the_new_mice) {
+TEST_CASE("a_dialog_that_opened_with_nothing_takes_the_new_mice") {
     // A scan found no mouse: the dialog opened with the lists empty.
     Detect d = detect_state({}, std::nullopt, std::nullopt, "");
-    CHECK(d.step == DetectStep::List && d.chip == std::nullopt);
+    CHECK((d.step == DetectStep::List && d.chip == std::nullopt));
 
     const std::vector<DeviceInfo> one = {lionel()};
     merge_detect(d, one, std::nullopt, std::nullopt, "");
-    CHECK(d.step == DetectStep::Found && d.chip == size_t{0});
+    CHECK((d.step == DetectStep::Found && d.chip == size_t{0}));
 }
 
-TEST(searching_dialog_waits_for_the_first_list) {
+TEST_CASE("searching_dialog_waits_for_the_first_list") {
     Detect d = searching_state("whiteshark/lionel");
-    CHECK(d.step == DetectStep::Searching && d.chip == std::nullopt && d.found.empty() && !d.refetching);
+    CHECK((d.step == DetectStep::Searching && d.chip == std::nullopt && d.found.empty() && !d.refetching));
     // Nothing to use, nothing to move, no step to go back to.
     CHECK(detect_choice(d) == std::nullopt);
-    CHECK(!detect_key(d, VK_DOWN) && !d.keys);
+    CHECK((!detect_key(d, VK_DOWN) && !d.keys));
     CHECK(!step_back(d));
 }
 
-TEST(the_first_list_replaces_the_searching_dialog) {
+TEST_CASE("the_first_list_replaces_the_searching_dialog") {
     const DeviceInfo mouse = lionel();
     Detect d = searching_state(std::nullopt);
     merge_detect(d, std::span(&mouse, 1), std::nullopt, std::nullopt, "");
-    CHECK(d.step == DetectStep::Found && d.chip == size_t{0});
+    CHECK((d.step == DetectStep::Found && d.chip == size_t{0}));
     CHECK(detect_choice(d) == (Choice{::devices::default_model().id, std::pair{mouse.vid, mouse.pid}}));
 }
 
-TEST(the_answer_clears_the_refetching_note) {
+TEST_CASE("the_answer_clears_the_refetching_note") {
     const std::vector<DeviceInfo> mice = {lionel(), device_of("corsair/katar-pro")};
     Detect d = detect_state(mice, std::nullopt, std::nullopt, "");
     show_list(d);
@@ -4338,21 +4338,21 @@ TEST(the_answer_clears_the_refetching_note) {
 
     // The very same list lands: the note goes, the browsing stays.
     merge_detect(d, mice, std::nullopt, std::nullopt, "");
-    CHECK(d.step == DetectStep::List && d.brand == browsed && !d.refetching);
+    CHECK((d.step == DetectStep::List && d.brand == browsed && !d.refetching));
 }
 
-TEST(a_search_that_found_nothing_leaves_the_catalog_open) {
+TEST_CASE("a_search_that_found_nothing_leaves_the_catalog_open") {
     Detect d = searching_state(std::nullopt);
     merge_detect(d, {}, std::nullopt, std::nullopt, "");
     // Search over: nothing detected, the lists are open.
-    CHECK(d.step == DetectStep::List && d.chip == std::nullopt);
+    CHECK((d.step == DetectStep::List && d.chip == std::nullopt));
 }
 
-TEST(chosen_device_is_what_the_driver_may_open) {
+TEST_CASE("chosen_device_is_what_the_driver_may_open") {
     // Picked from the detected mice: exactly that product.
     const Pick pick = pick_for("corsair/auto", std::pair<uint16_t, uint16_t>{uint16_t{0x1B1C}, uint16_t{0x1B80}});
     CHECK(pick == (Pick{.vid = uint16_t{0x1B1C}, .pids = {0x1B80}}));
-    CHECK(pick.allows(0x1B1C, 0x1B80) && !pick.allows(0x1B1C, 0x1B81));
+    CHECK((pick.allows(0x1B1C, 0x1B80) && !pick.allows(0x1B1C, 0x1B81)));
     // Picked from the list: the model's products, or the whole vendor.
     const Model& katar = util::must(::devices::by_id("corsair/katar-pro"));
     std::vector<uint16_t> pids;
@@ -4365,7 +4365,7 @@ TEST(chosen_device_is_what_the_driver_may_open) {
     CHECK(pick_for(::store::GENERIC_DEVICE, std::nullopt) == Pick{});
 }
 
-TEST(undo_restores_reset_buttons) {
+TEST_CASE("undo_restores_reset_buttons") {
     AppConfig cfg;
     // Already default: nothing to undo.
     CHECK(reset_layout(cfg) == std::nullopt);
@@ -4378,7 +4378,7 @@ TEST(undo_restores_reset_buttons) {
     CHECK(cfg.buttons == custom);
 }
 
-TEST(undo_restores_cleared_macro) {
+TEST_CASE("undo_restores_cleared_macro") {
     AppConfig cfg;
     // Empty macro: Clear is disabled.
     CHECK(clear_macro(cfg, 1) == std::nullopt);
@@ -4395,7 +4395,7 @@ TEST(undo_restores_cleared_macro) {
     CHECK(cfg.macros[1] == steps);
 }
 
-TEST(caps_follow_what_the_mouse_reports) {
+TEST_CASE("caps_follow_what_the_mouse_reports") {
     // Logitech M705: battery only, fixed DPI and report rate.
     const Caps basic = util::must(::devices::by_id("logitech/auto")).caps;
     const Ability m705{.dpi = std::nullopt, .rates = {}, .battery = true, .stages = std::nullopt};
@@ -4416,7 +4416,7 @@ TEST(caps_follow_what_the_mouse_reports) {
     CHECK(narrow_caps(stages, Ability{}) == stages);
 }
 
-TEST(nav_shows_only_supported_pages) {
+TEST_CASE("nav_shows_only_supported_pages") {
     const std::vector<Page> all = ::view::nav_pages(::devices::default_model().caps);
     CHECK(all == (std::vector<Page>{Page::Overview, Page::Dpi, Page::Polling, Page::Lighting, Page::Buttons, Page::Profiles, Page::Stats}));
     CHECK(::view::nav_pages(CAPS_NONE) == (std::vector<Page>{Page::Overview, Page::Stats}));
@@ -4429,7 +4429,7 @@ TEST(nav_shows_only_supported_pages) {
     CHECK_EQ(::view::nav(Page::Appearance), Page::General);
 }
 
-TEST(ctrl_digits_switch_visible_pages) {
+TEST_CASE("ctrl_digits_switch_visible_pages") {
     const Mods ctrl{.ctrl = true};
     const Caps caps = ::devices::default_model().caps;
     CHECK(page_shortcut(VK_1, ctrl, caps) == Page::Overview);
@@ -4445,7 +4445,7 @@ TEST(ctrl_digits_switch_visible_pages) {
     CHECK(page_shortcut(VK_Z, ctrl, caps) == std::nullopt);
 }
 
-TEST(tab_focus_wraps) {
+TEST_CASE("tab_focus_wraps") {
     const std::vector<Act> acts = {act::Nav{Page::Overview}, act::About{}, act::Undo{}};
     const auto at = [&](size_t i) { return std::optional<Focus>(Focus{.index = i, .act = acts[i]}); };
     CHECK(next_focus(acts, std::nullopt, Step::Next) == at(0));
@@ -4455,7 +4455,7 @@ TEST(tab_focus_wraps) {
     CHECK(next_focus({}, std::nullopt, Step::Next) == std::nullopt);
 }
 
-TEST(tab_visits_every_hit_once_despite_repeated_acts) {
+TEST_CASE("tab_visits_every_hit_once_despite_repeated_acts") {
     // Settings › General in drawing order: About (logo) and Mouse (name)
     // repeat further down as the About item and the Mouse tab.
     std::vector<Act> acts = {act::About{}, act::Nav{Page::Mouse}};
@@ -4483,16 +4483,16 @@ TEST(tab_visits_every_hit_once_despite_repeated_acts) {
     CHECK_EQ(back.index, acts.size() - 2);
 }
 
-TEST(recording_dot_pulses_once_a_second) {
+TEST_CASE("recording_dot_pulses_once_a_second") {
     CHECK_EQ(pulse_alpha(Duration::zero()), OPAQUE);
     CHECK(pulse_alpha(PULSE_PERIOD / 2) < 100);
     CHECK_EQ(pulse_alpha(PULSE_PERIOD), OPAQUE);
 }
 
-TEST(saved_chip_fades_out) {
+TEST_CASE("saved_chip_fades_out") {
     CHECK(fade_alpha(Duration::zero()) == OPAQUE);
     const uint8_t mid = util::must(fade_alpha(SAVED_HOLD + SAVED_FADE / 2));
-    CHECK(mid > 100 && mid < 150);
+    CHECK((mid > 100 && mid < 150));
     CHECK(fade_alpha(SAVED_HOLD + SAVED_FADE) == std::nullopt);
 }
 
@@ -4515,7 +4515,7 @@ bool offers(const DeviceInfo* found, const DeviceInfo& d) {
 constexpr std::string_view LIONEL = "whiteshark/lionel";
 constexpr std::string_view ETERNICO = "eternico/aet-ms480b";
 
-TEST(banner_offers_a_new_known_mouse) {
+TEST_CASE("banner_offers_a_new_known_mouse") {
     const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
     const std::vector<std::string> seen = {mouse_key(lionel)};
     const std::vector<DeviceInfo> mice = {lionel, eternico};
@@ -4556,7 +4556,7 @@ std::optional<std::string_view> device_of_k(const KnownMouse* k) {
     return std::string_view(k->device);
 }
 
-TEST(a_remembered_mouse_is_switched_to_when_it_is_connected) {
+TEST_CASE("a_remembered_mouse_is_switched_to_when_it_is_connected") {
     const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
     const DeviceInfo* others[] = {&eternico};
     const AppConfig cfg = remembering(lionel, others);
@@ -4564,7 +4564,7 @@ TEST(a_remembered_mouse_is_switched_to_when_it_is_connected) {
     std::vector<std::string> seen = {mouse_key(lionel)};
     // The remembered mouse was just plugged in.
     const KnownMouse& k = util::must(remembered(both, std::span<const std::string>(seen), cfg));
-    CHECK(k.device == ETERNICO && k.usb == (std::pair{eternico.vid, eternico.pid}));
+    CHECK((k.device == ETERNICO && k.usb == (std::pair{eternico.vid, eternico.pid})));
 
     // Both were there at the last scan, or at start: the choice stays.
     seen = {mouse_key(lionel), mouse_key(eternico)};
@@ -4572,7 +4572,7 @@ TEST(a_remembered_mouse_is_switched_to_when_it_is_connected) {
     CHECK(remembered(both, std::nullopt, cfg) == nullptr);
 }
 
-TEST(a_missing_mouse_gives_way_to_a_remembered_one) {
+TEST_CASE("a_missing_mouse_gives_way_to_a_remembered_one") {
     const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
     const DeviceInfo* others[] = {&eternico};
     const AppConfig cfg = remembering(lionel, others);
@@ -4585,7 +4585,7 @@ TEST(a_missing_mouse_gives_way_to_a_remembered_one) {
     CHECK(remembered({}, std::span<const std::string>(seen), cfg) == nullptr);
 }
 
-TEST(only_chosen_mice_are_switched_to) {
+TEST_CASE("only_chosen_mice_are_switched_to") {
     const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
     // Never chosen: the banner asks instead.
     const AppConfig never = remembering(lionel, {});
@@ -4607,7 +4607,7 @@ TEST(only_chosen_mice_are_switched_to) {
     CHECK(remembered(std::span(&eternico, 1), std::nullopt, fresh) == nullptr);
 }
 
-TEST(a_choice_from_the_lists_counts_by_its_model) {
+TEST_CASE("a_choice_from_the_lists_counts_by_its_model") {
     const DeviceInfo lionel = listed(LIONEL, ""), eternico = listed(ETERNICO, "");
     const DeviceInfo* others[] = {&eternico};
     AppConfig cfg = remembering(lionel, others);
@@ -4620,7 +4620,7 @@ TEST(a_choice_from_the_lists_counts_by_its_model) {
     CHECK(device_of_k(remembered(std::span(&eternico, 1), std::span<const std::string>(seen), cfg)) == ETERNICO);
 }
 
-TEST(banner_skips_the_current_and_unknown_mice) {
+TEST_CASE("banner_skips_the_current_and_unknown_mice") {
     DeviceInfo cable = listed(LIONEL, "");
     cable.pid = util::must(::devices::by_id(LIONEL)).pids[1].first;
     CHECK(new_mouse(std::span(&cable, 1), {}, LIONEL, {}) == nullptr);
@@ -4640,7 +4640,7 @@ TEST(banner_skips_the_current_and_unknown_mice) {
     CHECK(offers(new_mouse(std::span(&bolt, 1), {}, LIONEL, {}), bolt));
 }
 
-TEST(not_now_is_remembered_per_mouse) {
+TEST_CASE("not_now_is_remembered_per_mouse") {
     AppConfig cfg;
     cfg.device = std::string(LIONEL);
     const DeviceInfo first = listed(ETERNICO, "A1-B2");
@@ -4654,7 +4654,7 @@ TEST(not_now_is_remembered_per_mouse) {
     CHECK(offers(new_mouse(std::span(&second, 1), {}, LIONEL, cfg.ignored_mice), second));
 }
 
-TEST(switch_retargets_to_the_offered_mouse) {
+TEST_CASE("switch_retargets_to_the_offered_mouse") {
     AppConfig cfg;
     cfg.device = std::string(LIONEL);
     std::optional<Undo> u = undo::Buttons{::protocol::DEFAULT_ACTIONS};
@@ -4665,7 +4665,7 @@ TEST(switch_retargets_to_the_offered_mouse) {
     CHECK(target_of(device_id(cfg)) == Target{::mouse::target::Razer{}});
 }
 
-TEST(battery_chart_follows_period) {
+TEST_CASE("battery_chart_follows_period") {
     const uint64_t now = 100 * DAY_SECS;
     const std::vector<::stats::BatterySample> samples = {
         {.t = now - 3 * DAY_SECS, .pct = 80, .charging = false},
@@ -4693,21 +4693,21 @@ TEST(battery_chart_follows_period) {
     CHECK(since == std::nullopt);
 }
 
-TEST(lost_restore_is_sent_again) {
+TEST_CASE("lost_restore_is_sent_again") {
     const Restore r{.dpi = 1600, .rate = 1000, .tries = RESTORE_TRIES};
     // The mouse still runs at the test values: both go out again.
     const std::vector<Command> cmds = restore_cmds(r, 550, 125);
     CHECK_EQ(cmds.size(), 2u);
     const auto* dpi = cmds.size() == 2 ? std::get_if<::mouse::command::SetBasicDpi>(&cmds[0]) : nullptr;
     const auto* rate = cmds.size() == 2 ? std::get_if<::mouse::command::SetBasicRate>(&cmds[1]) : nullptr;
-    CHECK(dpi != nullptr && dpi->_0 == 1600);
-    CHECK(rate != nullptr && rate->_0 == 1000);
+    CHECK((dpi != nullptr && dpi->_0 == 1600));
+    CHECK((rate != nullptr && rate->_0 == 1000));
     // Back to normal, or not reported: nothing to send.
     CHECK(restore_cmds(r, 1600, 1000).empty());
     CHECK(restore_cmds(r, std::nullopt, std::nullopt).empty());
 }
 
-TEST(verified_m705_is_not_experimental) {
+TEST_CASE("verified_m705_is_not_experimental") {
     const Model* logitech = &util::must(::devices::by_id("logitech/auto"));
     const auto ident = [](std::string_view name) {
         Ident i;
@@ -4728,7 +4728,7 @@ TEST(verified_m705_is_not_experimental) {
     CHECK(device_rows(facts(std::nullopt)).experimental);
 }
 
-TEST(receiver_firmware_is_not_the_mouses) {
+TEST_CASE("receiver_firmware_is_not_the_mouses") {
     constexpr uint16_t UNIFYING = 0xC52B;
     const Model* logitech = &util::must(::devices::by_id("logitech/auto"));
     DeviceInfo info;
@@ -4752,7 +4752,7 @@ TEST(receiver_firmware_is_not_the_mouses) {
     CHECK_EQ(d.firmware, "RQM 17.01 build 0019");
 }
 
-TEST(language_switch_relabels_mouse_rows) {
+TEST_CASE("language_switch_relabels_mouse_rows") {
     const Model& lionel = ::devices::default_model();
     const MouseFacts facts{.model = &lionel, .info = std::nullopt, .ident = std::nullopt, .status = std::nullopt, .name = lionel.full_name(), .connected = false};
     View v = initial_view(AppConfig{}, false);
@@ -4772,7 +4772,7 @@ TEST(language_switch_relabels_mouse_rows) {
     CHECK(support == slovak);
 }
 
-TEST(support_text_hides_serial_and_bluetooth_address) {
+TEST_CASE("support_text_hides_serial_and_bluetooth_address") {
     const std::vector<std::pair<T, std::string>> rows = {
         {T::DevModel, "Lionel"},
         {T::DevConnection, "Bluetooth LE · B6:6B:18:D7:1E:00"},
@@ -4782,11 +4782,11 @@ TEST(support_text_hides_serial_and_bluetooth_address) {
     CHECK(!text.contains("SN12345678"));
     CHECK(text.contains("Bluetooth LE · XX:XX:XX:XX:1E:00"));
     CHECK(!text.contains("B6:6B"));
-    CHECK(text.contains("Lionel") && text.contains("01 10"));
+    CHECK((text.contains("Lionel") && text.contains("01 10")));
     CHECK(text.contains("OS: Windows 11 26300"));
 }
 
-TEST(enter_ignores_focus_from_another_page) {
+TEST_CASE("enter_ignores_focus_from_another_page") {
     // Tab to "Reset all buttons", Ctrl+1, Enter: must not reset.
     const Mods ctrl{.ctrl = true};
     const Caps caps = ::devices::default_model().caps;
@@ -4799,7 +4799,7 @@ TEST(enter_ignores_focus_from_another_page) {
     CHECK(enter != Key{key::Press{act::ResetButtons{}}});
 }
 
-TEST(later_button_edit_drops_undo) {
+TEST_CASE("later_button_edit_drops_undo") {
     AppConfig cfg;
     cfg.buttons[2] = ::protocol::action::Disable{};
     std::optional<Undo> u = reset_layout(cfg);
@@ -4811,7 +4811,7 @@ TEST(later_button_edit_drops_undo) {
     CHECK(cfg.buttons == edited);
 }
 
-TEST(mouse_switch_drops_undo) {
+TEST_CASE("mouse_switch_drops_undo") {
     AppConfig cfg;
     cfg.buttons[2] = ::protocol::action::Disable{};
     std::optional<Undo> u = reset_layout(cfg);
@@ -4820,7 +4820,7 @@ TEST(mouse_switch_drops_undo) {
     CHECK(cfg.buttons == ::protocol::DEFAULT_ACTIONS);
 }
 
-TEST(ctrl_z_waits_while_a_dialog_is_open) {
+TEST_CASE("ctrl_z_waits_while_a_dialog_is_open") {
     AppConfig cfg;
     cfg.buttons[2] = ::protocol::action::Disable{};
     std::optional<Undo> u = reset_layout(cfg);
@@ -4830,12 +4830,12 @@ TEST(ctrl_z_waits_while_a_dialog_is_open) {
     CHECK(ctrl_z(cfg, u, Cover::Free) == Resend::Buttons);
 }
 
-TEST(groups_thousands) {
+TEST_CASE("groups_thousands") {
     CHECK_EQ(group(0), "0");
     CHECK_EQ(group(1234567), "1 234 567");
 }
 
-TEST(formats_distance) {
+TEST_CASE("formats_distance") {
     CHECK_EQ(distance(85.4), "85 m");
     CHECK_EQ(distance(1530.0), "1,53 km");
 }

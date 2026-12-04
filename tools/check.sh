@@ -4,7 +4,7 @@
 #
 #   bash tools/check.sh src/keys.cpp src/theme.cpp        build + run tests
 #   SYNTAX=1 bash tools/check.sh src/a.hpp src/b.cpp      compile only
-#   NAME=mine bash tools/check.sh src/keys.cpp -- theme   own build dir, test filter
+#   NAME=mine bash tools/check.sh src/keys.cpp -- -tc=*theme*   own build dir, test filter
 #
 # Pass every `.cpp` the test binary needs to link. Objects go to
 # ~/whisker-check/<NAME>, so parallel runs need different names.

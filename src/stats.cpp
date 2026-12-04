@@ -445,29 +445,29 @@ BatterySample s(uint64_t h, uint8_t pct) {
 
 } // namespace
 
-TEST(eta_from_discharge_run) {
+TEST_CASE("eta_from_discharge_run") {
     const BatterySample v[] = {s(0, 80), s(5, 75), s(10, 70)};
     CHECK_EQ(std::round(util::must(hours_left(v))), 70.0);
 }
 
-TEST(eta_ignores_samples_before_charge) {
+TEST_CASE("eta_ignores_samples_before_charge") {
     const BatterySample v[] = {s(0, 20), s(1, 90), s(5, 88), s(9, 86)};
     CHECK_EQ(std::round(util::must(hours_left(v))), 172.0);
 }
 
-TEST(file_roundtrip) {
+TEST_CASE("file_roundtrip") {
     const std::string_view text = "day=2026-11-08 5 4 3 2 1 12.50\nbat=100 60 0\n";
     CHECK_EQ(StatsFile::parse(text).format(), text);
 }
 
-TEST(calendar_roundtrip) {
+TEST_CASE("calendar_roundtrip") {
     CHECK_EQ(days_from_civil(1970, 1, 1), 0);
     const int64_t d = days_from_civil(2026, 3, 1);
     CHECK((civil_from_days(d - 1) == std::tuple<int64_t, int64_t, int64_t>(2026, 2, 28)));
     CHECK((civil_from_days(days_from_civil(2024, 3, 1) - 1) == std::tuple<int64_t, int64_t, int64_t>(2024, 2, 29)));
 }
 
-TEST(eta_needs_enough_data) {
+TEST_CASE("eta_needs_enough_data") {
     const BatterySample two[] = {s(0, 80), s(1, 79)};
     CHECK(!hours_left(two).has_value());
     CHECK(!hours_left({}).has_value());

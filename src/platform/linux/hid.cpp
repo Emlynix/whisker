@@ -581,12 +581,12 @@ bool Channel::get_feature(std::span<uint8_t> buf) const {
 
 using namespace platform::hid;
 
-TEST(hid_id_fields) {
+TEST_CASE("hid_id_fields") {
     CHECK((parse_hid_id("0003:0000248A:00005B2F") == std::tuple<uint16_t, uint16_t, uint16_t>(0x03, 0x248A, 0x5B2F)));
     CHECK(parse_hid_id("0005:xyz") == std::nullopt);
 }
 
-TEST(path_round_trip) {
+TEST_CASE("path_round_trip") {
     CHECK(node_name("/dev/hidraw3") == std::optional<std::string_view>("hidraw3"));
     CHECK(node_name("/dev/hidraw4#{00001812-linux}_b66b18d71e00") == std::optional<std::string_view>("hidraw4"));
     CHECK(node_name("/dev/sda") == std::nullopt);
@@ -594,7 +594,7 @@ TEST(path_round_trip) {
     CHECK(address_of("b6:6b:18:d7:1e:00") == std::optional<std::string>("B66B18D71E00"));
 }
 
-TEST(bluetooth_path_carries_the_address) {
+TEST_CASE("bluetooth_path_carries_the_address") {
     Node n{.name = "hidraw4", .dir = {}, .bus = BUS_BLUETOOTH, .vid = 1, .pid = 2, .hid_name = "", .uniq = "b6:6b:18:d7:1e:00"};
     CHECK_EQ(n.path(), "/dev/hidraw4#{00001812-linux}_b66b18d71e00");
     Node usb = n;
@@ -602,13 +602,13 @@ TEST(bluetooth_path_carries_the_address) {
     CHECK_EQ(usb.path(), "/dev/hidraw4");
 }
 
-TEST(feature_ioctl_numbers_match_the_kernel) {
+TEST_CASE("feature_ioctl_numbers_match_the_kernel") {
     // HIDIOCSFEATURE(33) / HIDIOCGFEATURE(33) on x86-64.
     CHECK_EQ(feature_ioctl(NR_SET_FEATURE, 33), uint64_t{0xC021'4806});
     CHECK_EQ(feature_ioctl(NR_GET_FEATURE, 33), uint64_t{0xC021'4807});
 }
 
-TEST(denied_only_when_no_node_opens) {
+TEST_CASE("denied_only_when_no_node_opens") {
     const auto denied = [] { return std::make_error_code(std::errc::permission_denied); };
     CHECK(verdict({}) == platform::Access::Granted);
     CHECK(verdict({denied()}) == platform::Access::Denied);
@@ -617,13 +617,13 @@ TEST(denied_only_when_no_node_opens) {
     CHECK(verdict({std::make_error_code(std::errc::no_such_file_or_directory)}) == platform::Access::Granted);
 }
 
-TEST(command_quotes_the_rules_path) {
+TEST_CASE("command_quotes_the_rules_path") {
     const std::string c = install_command("/home/o'neil/.config/Whisker/70-whisker.rules");
     CHECK(c.starts_with("sudo install -m 644 '/home/o'\\''neil/.config/Whisker/70-whisker.rules' /etc/udev/rules.d/70-whisker.rules && "));
     CHECK(c.ends_with(RELOAD));
 }
 
-TEST(grant_writes_the_rules) {
+TEST_CASE("grant_writes_the_rules") {
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / util::format("whisker-udev-%d", static_cast<int>(::getpid()));
     const std::string cmd = util::must(grant_command(dir));
     CHECK(platform::sys::read_text(dir / RULES_NAME) == std::optional<std::string>(std::string(RULES)));
@@ -632,7 +632,7 @@ TEST(grant_writes_the_rules) {
     std::filesystem::remove_all(dir, e);
 }
 
-TEST(no_devices_is_not_an_error) {
+TEST_CASE("no_devices_is_not_an_error") {
     // WSL and containers have no hidraw nodes; this must not panic.
     (void)mice();
     CHECK(!Channel::open("/dev/hidraw999"));

@@ -561,7 +561,7 @@ namespace {
 using namespace view::device;
 using gfx::Rect;
 
-TEST(scroll_cue_follows_hidden_rows) {
+TEST_CASE("scroll_cue_follows_hidden_rows") {
     CHECK(!more_below(0, LIST_ROWS));
     CHECK(more_below(0, LIST_ROWS + 1));
     CHECK(!more_below(1, LIST_ROWS + 1));

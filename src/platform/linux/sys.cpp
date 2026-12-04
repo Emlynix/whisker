@@ -656,14 +656,14 @@ void init_runtime() {
 
 using namespace platform;
 
-TEST(only_web_links_open) {
+TEST_CASE("only_web_links_open") {
     CHECK(is_web_url("https://github.com/Emlynix/whisker"));
     CHECK(!is_web_url("file:///C:/Windows/System32/calc.exe"));
     CHECK(!is_web_url(R"(C:\Windows\notepad.exe)"));
     CHECK(!is_web_url("https://x.y/a b"));
 }
 
-TEST(neutral_locales_are_skipped) {
+TEST_CASE("neutral_locales_are_skipped") {
     CHECK(is_language("sk_SK.UTF-8"));
     CHECK(is_language("de"));
     CHECK(!is_language("C.UTF-8"));
@@ -671,21 +671,21 @@ TEST(neutral_locales_are_skipped) {
     CHECK(!is_language(""));
 }
 
-TEST(dark_theme_names) {
+TEST_CASE("dark_theme_names") {
     CHECK(is_dark_theme("Adwaita-dark"));
     CHECK(is_dark_theme("Adwaita:dark"));
     CHECK(!is_dark_theme("Yaru"));
 }
 
-TEST(os_release_pretty_name) {
+TEST_CASE("os_release_pretty_name") {
     const std::string_view t = "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 26.04 LTS\"\nID=ubuntu\n";
     CHECK(pretty_name(t) == std::optional<std::string>("Ubuntu 26.04 LTS"));
     CHECK(pretty_name("ID=arch\n") == std::nullopt);
 }
 
-TEST(today_is_a_date) {
+TEST_CASE("today_is_a_date") {
     const auto [y, m, d] = today();
-    CHECK(y >= 2024 && (m >= 1 && m <= 12) && (d >= 1 && d <= 31));
+    CHECK((y >= 2024 && (m >= 1 && m <= 12) && (d >= 1 && d <= 31)));
 }
 
 #endif

@@ -1466,7 +1466,7 @@ constexpr std::string_view OTHER = "eternico/aet-ms480b";
 
 } // namespace
 
-TEST(config_roundtrip) {
+TEST_CASE("config_roundtrip") {
     AppConfig c;
     c.dpi.stages = {6, 12, 22, 30, 51, 58};
     c.polling = PollingRate::Hz1000;
@@ -1484,7 +1484,7 @@ TEST(config_roundtrip) {
     CHECK(back.setup_asked);
 }
 
-TEST(old_device_ids_migrate) {
+TEST_CASE("old_device_ids_migrate") {
     AppConfig c = parse_config("device=corsair\ndevice_usb=1B1C:1B80\n", AppConfig{});
     CHECK_EQ(c.device, std::optional<std::string>("corsair/auto"));
     CHECK(c.device_usb == UsbIds(std::pair(uint16_t{0x1B1C}, uint16_t{0x1B80})));
@@ -1494,14 +1494,14 @@ TEST(old_device_ids_migrate) {
     CHECK((std::tuple(back.device, back.device_usb) == std::tuple(c.device, UsbIds())));
 }
 
-TEST(ignored_mice_roundtrip) {
+TEST_CASE("ignored_mice_roundtrip") {
     AppConfig c;
     c.ignored_mice = {"046D:C547", "05AC:024F:AB12"};
     const AppConfig back = parse_config(format_config(c), AppConfig{});
     CHECK(back.ignored_mice == c.ignored_mice);
 }
 
-TEST(update_settings_roundtrip) {
+TEST_CASE("update_settings_roundtrip") {
     AppConfig c;
     CHECK(c.update_check);
     c.update_check = false;
@@ -1514,7 +1514,7 @@ TEST(update_settings_roundtrip) {
     CHECK(back.update_notified == std::nullopt);
 }
 
-TEST(buttons_and_macros_roundtrip) {
+TEST_CASE("buttons_and_macros_roundtrip") {
     AppConfig c;
     c.buttons[3] = protocol::action::Macro{.index = 2, .mode = protocol::macro_mode::Toggle{}};
     c.buttons[5] = protocol::action::Key{.mods = 0x01, .usage = 0x06};
@@ -1524,7 +1524,7 @@ TEST(buttons_and_macros_roundtrip) {
     CHECK(back.macros == c.macros);
 }
 
-TEST(profiles_roundtrip) {
+TEST_CASE("profiles_roundtrip") {
     AppConfig c;
     c.profiles[0].name = "Desktop";
     c.profiles.push_back(with("Hry 2.0"));
@@ -1536,19 +1536,19 @@ TEST(profiles_roundtrip) {
     const AppConfig back = sanitize(parse_config(format_config(c), AppConfig{}));
     CHECK_EQ(back.profile, size_t{1});
     CHECK(names_of(back.profiles) == (std::vector<std::string>{"Desktop", "Hry 2.0"}));
-    CHECK(back.buttons == c.buttons && back.macros == c.macros);
-    CHECK(back.profiles[1].buttons == c.buttons && back.profiles[1].macros == c.macros);
+    CHECK((back.buttons == c.buttons && back.macros == c.macros));
+    CHECK((back.profiles[1].buttons == c.buttons && back.profiles[1].macros == c.macros));
     CHECK(back.profiles[0].buttons == DEFAULT_ACTIONS);
 }
 
-TEST(a_config_without_profiles_gets_one_from_its_layout) {
+TEST_CASE("a_config_without_profiles_gets_one_from_its_layout") {
     const AppConfig c = sanitize(parse_config("buttons=100100,100200,100400,100800,101000,400100\n", AppConfig{}));
     CHECK((std::pair(c.profiles.size(), c.profile) == std::pair(size_t{1}, size_t{0})));
     CHECK(c.profiles[0].buttons == c.buttons);
     CHECK_EQ(c.profiles[0].name, "");
 }
 
-TEST(a_broken_profile_list_stays_usable) {
+TEST_CASE("a_broken_profile_list_stays_usable") {
     const std::string_view text = "profile=7\nprofile1.name=  A\t_&‮B  \nprofile1.buttons=000000,000000,000000,000000,000000,000000\nprofile99.name=x\nprofile999.name=y\n";
     const AppConfig c = sanitize(parse_config(text, AppConfig{}));
     // Only the profiles a line set stay, and the active one.
@@ -1558,7 +1558,7 @@ TEST(a_broken_profile_list_stays_usable) {
     CHECK(has_left(c.profiles[0].buttons));
 }
 
-TEST(switching_profiles_keeps_each_layout) {
+TEST_CASE("switching_profiles_keeps_each_layout") {
     AppConfig c;
     c.profiles.push_back(Profile{});
     c.buttons[4] = protocol::action::Disable{};
@@ -1570,7 +1570,7 @@ TEST(switching_profiles_keeps_each_layout) {
     CHECK_EQ(c.profile, size_t{0});
 }
 
-TEST(each_mouse_has_its_own_active_profile) {
+TEST_CASE("each_mouse_has_its_own_active_profile") {
     AppConfig c;
     // An older config: its profiles belong to the first mouse with buttons.
     c.profiles.push_back(with("FPS"));
@@ -1595,7 +1595,7 @@ TEST(each_mouse_has_its_own_active_profile) {
     CHECK(back.profiles == c.profiles);
 }
 
-TEST(export_and_import_roundtrip) {
+TEST_CASE("export_and_import_roundtrip") {
     Profile fps = with("FPS", LIONEL, "Game 2 (x64).exe");
     fps.current = true;
     fps.buttons[5] = protocol::action::Key{.mods = 0x01, .usage = 0x06};
@@ -1613,7 +1613,7 @@ TEST(export_and_import_roundtrip) {
     CHECK_EQ(import_profiles(edited).size(), size_t{2});
 }
 
-TEST(import_takes_only_export_files_and_makes_them_safe) {
+TEST_CASE("import_takes_only_export_files_and_makes_them_safe") {
     CHECK(import_profiles("profile0.name=x\n").empty());
     CHECK(import_profiles("stages=1,2,3\n").empty());
     CHECK(import_profiles("").empty());
@@ -1630,7 +1630,7 @@ TEST(import_takes_only_export_files_and_makes_them_safe) {
     CHECK(has_left(got[0].buttons));
 }
 
-TEST(an_app_puts_a_profile_to_work_without_choosing_it) {
+TEST_CASE("an_app_puts_a_profile_to_work_without_choosing_it") {
     AppConfig c;
     c.profiles.push_back(with("FPS", "", "game.exe"));
     c.use_device(LIONEL);
@@ -1647,7 +1647,7 @@ TEST(an_app_puts_a_profile_to_work_without_choosing_it) {
     CHECK_EQ(clean_app(" a=b/c\\d\n‮.exe "), "abcd.exe");
 }
 
-TEST(known_mice_roundtrip_last_used_first) {
+TEST_CASE("known_mice_roundtrip_last_used_first") {
     AppConfig c;
     c.remember_mouse("whiteshark/lionel", {0x248A, 0x5B2F});
     c.remember_mouse("logitech/auto", {0x046D, 0xC52B});
@@ -1662,25 +1662,25 @@ TEST(known_mice_roundtrip_last_used_first) {
     CHECK(parse_config("known_mice=zz|x,046D:C52B|,\n", AppConfig{}).known_mice.empty());
 }
 
-TEST(the_mouse_of_an_older_config_is_remembered) {
+TEST_CASE("the_mouse_of_an_older_config_is_remembered") {
     const AppConfig c = sanitize(parse_config("device=logitech/auto\ndevice_usb=046D:C52B\n", AppConfig{}));
     CHECK(c.known_mice == (std::vector<KnownMouse>{KnownMouse{.device = "logitech/auto", .usb = {0x046D, 0xC52B}}}));
 }
 
-TEST(vendor_buttons_swap_back_forward) {
+TEST_CASE("vendor_buttons_swap_back_forward") {
     const Pairs psf = {{"Key3Value", "101000"}, {"Key4Value", "100800"}};
     store::Buttons b = DEFAULT_ACTIONS;
     import_buttons(psf, b);
     CHECK(b == DEFAULT_ACTIONS);
 }
 
-TEST(config_cannot_remove_left_click) {
+TEST_CASE("config_cannot_remove_left_click") {
     AppConfig c = parse_config("buttons=000000,100200,100400,100800,101000,400100", AppConfig{});
     c = sanitize(c);
     CHECK(has_left(c.buttons));
 }
 
-TEST(missing_keys_keep_base) {
+TEST_CASE("missing_keys_keep_base") {
     AppConfig base;
     base.debounce = 16;
     const AppConfig c = parse_config("polling=1000\nbroken line\nlighting=x", base);
@@ -1688,7 +1688,7 @@ TEST(missing_keys_keep_base) {
     CHECK_EQ(c.polling, PollingRate::Hz1000);
 }
 
-TEST(vendor_grid_parsing) {
+TEST_CASE("vendor_grid_parsing") {
     const auto g = grid("FF0000|00FF00;0000FF");
     CHECK(g == (std::vector<std::vector<std::string_view>>{{"FF0000", "00FF00"}, {"0000FF"}}));
 }

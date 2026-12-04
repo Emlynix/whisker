@@ -577,21 +577,21 @@ size_t count_of(std::string_view s, std::string_view pat) {
 
 } // namespace
 
-TEST(clean_and_killed_runs_are_fine) {
+TEST_CASE("clean_and_killed_runs_are_fine") {
     CHECK(!ended_badly(""));
     CHECK(!ended_badly(cat({HEAD, "    0.012 mice: 2 in 38 ms\n--- exit\n"})));
     // Killed by a shutdown: no exit line, nothing wrong either.
     CHECK(!ended_badly(cat({HEAD, "    0.012 mice: 2 in 38 ms\n"})));
 }
 
-TEST(crash_is_bad_however_it_was_written) {
+TEST_CASE("crash_is_bad_however_it_was_written") {
     CHECK(ended_badly(cat({HEAD, "    3.100 CRASH panic at src/app.rs:10: boom\n"})));
     CHECK(ended_badly(cat({HEAD, CRASH_MARK, "exception C0000005\n"})));
     // A mouse named CRASH is no crash.
     CHECK(!ended_badly(cat({HEAD, "    0.500 mouse \"CRASH\" opened\n--- exit\n"})));
 }
 
-TEST(hang_is_bad_only_when_the_run_died_in_it) {
+TEST_CASE("hang_is_bad_only_when_the_run_died_in_it") {
     const std::string hang = cat({HEAD, "   17.900 HANG window not answering for 5 s\n"});
     CHECK(ended_badly(hang));
     CHECK(!ended_badly(cat({hang, "   23.100 RECOVERED after 10 s\n"})));
@@ -599,13 +599,13 @@ TEST(hang_is_bad_only_when_the_run_died_in_it) {
     CHECK(!ended_badly(cat({hang, "--- exit\n"})));
 }
 
-TEST(only_the_last_run_counts) {
+TEST_CASE("only_the_last_run_counts") {
     const std::string crashed = cat({HEAD, "    3.100 CRASH panic\n"});
     CHECK(!ended_badly(cat({crashed, HEAD, "--- exit\n"})));
     CHECK(ended_badly(cat({HEAD, "--- exit\n", crashed})));
 }
 
-TEST(tail_keeps_whole_lines) {
+TEST_CASE("tail_keeps_whole_lines") {
     const std::string_view text = "first line\nsecond line\nthird\n";
     CHECK_EQ(tail(text, 100), text);
     CHECK_EQ(tail(text, 10), "third\n");
@@ -614,29 +614,29 @@ TEST(tail_keeps_whole_lines) {
     CHECK_EQ(tail("ááá\nžž\n", 7), "žž\n");
 }
 
-TEST(messages_stay_on_one_line) {
+TEST_CASE("messages_stay_on_one_line") {
     CHECK_EQ(one_line("name\r\n--- exit"), "name  --- exit");
     // Unicode line break, right-to-left override, escape, NUL.
     CHECK_EQ(one_line(std::string_view("a b‮c\x1b" "d\0e", 13)), "a b c d e");
     CHECK_EQ(name(std::string(200, 'x')).size(), NAME_MAX_);
 }
 
-TEST(a_device_name_cannot_fake_a_new_run) {
+TEST_CASE("a_device_name_cannot_fake_a_new_run") {
     // The name is logged after the crash; it must not hide it.
     const std::string log = cat({HEAD, "    3.100 CRASH panic\n    3.200 mouse: \"--- start\"\n"});
     CHECK(ended_badly(log));
 }
 
-TEST(only_the_last_two_runs_are_shared) {
+TEST_CASE("only_the_last_two_runs_are_shared") {
     const std::string log = cat({HEAD, "    1.000 old\n--- exit\n", HEAD, "    2.000 bad\n", HEAD, "    3.000 now\n"});
     const std::string_view shared = last_runs(log, SHARE_RUNS);
     CHECK(!shared.contains("old"));
-    CHECK(shared.contains("bad") && shared.contains("now"));
+    CHECK((shared.contains("bad") && shared.contains("now")));
     // Fewer runs than asked for: everything.
     CHECK_EQ(last_runs("no start line\n", SHARE_RUNS), "no start line\n");
 }
 
-TEST(repeated_lines_fold_into_one) {
+TEST_CASE("repeated_lines_fold_into_one") {
     // Its own sink: other tests may log through the shared one.
 #ifdef _WIN32
     const int pid = _getpid();

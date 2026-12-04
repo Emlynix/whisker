@@ -128,7 +128,7 @@ std::optional<Report> parse_of(std::initializer_list<uint8_t> r) {
 
 } // namespace
 
-TEST(captured_reports) {
+TEST_CASE("captured_reports") {
     CHECK(parse_of({0x03, 0x10, 0x40, 0x01, 0x09}) == std::optional<Report>(report::Heartbeat{90}));
     CHECK(parse_of({0x03, 0x10, 0x40, 0x01, 0x0A}) == std::optional<Report>(report::Heartbeat{100}));
     CHECK(parse_of({0x03, 0x00, 0x10, 0x03, 0x00}) == std::optional<Report>(report::Stage{3}));
@@ -136,7 +136,7 @@ TEST(captured_reports) {
     CHECK(parse_of({0x02, 0xE9, 0x00}) == std::nullopt);
 }
 
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     const devices::Model* c = devices::listed_as(VID, PID, "AET-MS480B");
     CHECK(c != nullptr);
     if (c == nullptr) {

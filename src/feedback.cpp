@@ -136,7 +136,7 @@ std::optional<std::string> id_of(std::string_view s) {
     return report_id(std::span(reinterpret_cast<const uint8_t*>(s.data()), s.size()));
 }
 
-TEST(only_a_plain_id_is_taken_from_the_reply) {
+TEST_CASE("only_a_plain_id_is_taken_from_the_reply") {
     CHECK(id_of("WR-7K3F9Q\n") == std::optional<std::string>("WR-7K3F9Q"));
     CHECK(id_of("abc") == std::nullopt);
     CHECK(id_of("<html>Not found</html>") == std::nullopt);
@@ -145,8 +145,8 @@ TEST(only_a_plain_id_is_taken_from_the_reply) {
     CHECK(report_id(std::array<uint8_t, 4>{0xFF, 0xFE, 0x41, 0x42}) == std::nullopt);
 }
 
-// Live request to the service: `tests --ignored live_send`.
-TEST_IGNORED(live_send) {
+// Live request to the service: `whisker_tests --no-skip --test-case=live_send*`.
+TEST_CASE("live_send" * doctest::skip()) {
     const auto r = send(Kind::Log, "test from the Whisker test suite");
     if (r) {
         std::printf("Ok(\"%s\")\n", r->c_str());
@@ -155,12 +155,12 @@ TEST_IGNORED(live_send) {
     std::printf("Err(%zu)\n", r.error().index());
 }
 
-TEST(kind_goes_into_the_query) {
+TEST_CASE("kind_goes_into_the_query") {
     CHECK_EQ(path_of(Kind::Mouse), "/api/report?kind=mouse");
     CHECK_EQ(path_of(Kind::Log), "/api/report?kind=log");
 }
 
-TEST(oversized_text_is_never_sent) {
+TEST_CASE("oversized_text_is_never_sent") {
     const std::string text(BODY_MAX + 1, 'x');
     CHECK((send(Kind::Log, text) == std::expected<std::string, Fail>(std::unexpected(fail::TooLarge{}))));
 }

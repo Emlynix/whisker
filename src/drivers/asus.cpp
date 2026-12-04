@@ -562,7 +562,7 @@ std::span<const uint8_t> bytes(std::initializer_list<uint8_t> l) {
 
 } // namespace
 
-TEST(pids_are_unique) {
+TEST_CASE("pids_are_unique") {
     std::vector<uint16_t> all;
     for (const Model& x : MODELS) {
         all.insert(all.end(), x.pids.span().begin(), x.pids.span().end());
@@ -576,7 +576,7 @@ TEST(pids_are_unique) {
 }
 
 // Every row is in data/mice.toml with the same DPI and rates.
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     for (const Model& x : MODELS) {
         for (uint16_t pid : x.pids.span()) {
             const devices::Model* c = devices::listed_as(VID, pid, x.name);
@@ -593,12 +593,12 @@ TEST(catalogue_agrees) {
     }
 }
 
-TEST(omni_receiver_is_not_supported) {
+TEST_CASE("omni_receiver_is_not_supported") {
     CHECK(model(0x1ACE) == nullptr);
     CHECK(model(0x1AD7) == nullptr);
 }
 
-TEST(frame_layout) {
+TEST_CASE("frame_layout") {
     const auto f = util::must(frame(CMD_SET, bytes({0x01, 0x00, 0x0F, 0x00})));
     CHECK_EQ(f.size(), 65u);
     CHECK((Vec(f.begin(), f.begin() + 7) == Vec{0x00, 0x51, 0x31, 0x01, 0x00, 0x0F, 0x00}));
@@ -611,7 +611,7 @@ TEST(frame_layout) {
     CHECK(frame(CMD_SET, fits).has_value());
 }
 
-TEST(dpi_encoding) {
+TEST_CASE("dpi_encoding") {
     // Pugio (unit 50): 800 → 15; Keris (double DPI): 800 → 7.
     CHECK((md(0x1846).dpi_params(0, 800) == std::array<uint8_t, 4>{0, 0, 15, 0}));
     CHECK((md(0x195C).dpi_params(3, 800) == std::array<uint8_t, 4>{3, 0, 7, 0}));
@@ -625,7 +625,7 @@ TEST(dpi_encoding) {
     CHECK_EQ(md(0x18E1).snap(100), 200u);
 }
 
-TEST(rate_encoding) {
+TEST_CASE("rate_encoding") {
     // 2-preset model: field 2; 4-preset model: field 4.
     CHECK((md(0x1846).rate_params(1000) == std::array<uint8_t, 3>{2, 0, 3}));
     CHECK((md(0x195C).rate_params(125) == std::array<uint8_t, 3>{4, 0, 0}));
@@ -633,7 +633,7 @@ TEST(rate_encoding) {
     CHECK((md(0x195C).rate_params(8000) == std::array<uint8_t, 3>{4, 0, 3}));
 }
 
-TEST(settings_parsing) {
+TEST_CASE("settings_parsing") {
     const Model& keris = md(0x195C);
     Vec p = settings_reply(Plain, {3, 7, 15, 31}, 0x03);
     CHECK(keris.parse_dpi(p, 1) == std::optional<uint32_t>(800));
@@ -653,7 +653,7 @@ TEST(settings_parsing) {
     CHECK(pugio.parse_dpi(settings_reply(Plain, {0xFFFF, 0}, 0), 0) == std::nullopt);
 }
 
-TEST(xy_parsing) {
+TEST_CASE("xy_parsing") {
     const Model& cx = md(0x1A18);
     Vec p = settings_reply(Xy, {7, 15}, 0);
     p[AT_DPI + 2] = 99;
@@ -662,7 +662,7 @@ TEST(xy_parsing) {
     CHECK(cx.parse_dpi(p, 1) == std::optional<uint32_t>(1600));
 }
 
-TEST(reply_matching) {
+TEST_CASE("reply_matching") {
     Vec r(REPORT_LEN, 0);
     r[1] = CMD_BATTERY[0];
     r[2] = CMD_BATTERY[1];
@@ -680,7 +680,7 @@ TEST(reply_matching) {
     CHECK(match_reply(std::span<const uint8_t>(), CMD_PROFILE) == std::nullopt);
 }
 
-TEST(battery_parsing) {
+TEST_CASE("battery_parsing") {
     Vec p(PACKET_LEN, 0);
     p[AT_LEVEL] = 55;
     p[AT_CHARGING] = 1;
@@ -693,7 +693,7 @@ TEST(battery_parsing) {
     CHECK(parse_battery(std::span(p).first(6)) == std::nullopt);
 }
 
-TEST(profile_parsing) {
+TEST_CASE("profile_parsing") {
     Vec p(PACKET_LEN, 0);
     p[AT_PRESET] = 2;
     p[AT_FW] = 3;

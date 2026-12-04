@@ -169,7 +169,7 @@ std::optional<std::pair<uint16_t, bool>> vk_of(uint16_t keycode) {
 
 using namespace platform::keymap;
 
-TEST(codes_are_unique) {
+TEST_CASE("codes_are_unique") {
     for (size_t i = 0; i < TABLE.size(); i++) {
         for (size_t j = i + 1; j < TABLE.size(); j++) {
             CHECK(TABLE[j].code != TABLE[i].code);
@@ -177,7 +177,7 @@ TEST(codes_are_unique) {
     }
 }
 
-TEST(x_keycodes_map) {
+TEST_CASE("x_keycodes_map") {
     // X keycode 38 = evdev 30 = A; 108 = Right Alt.
     CHECK((vk_of(38) == std::optional(std::pair<uint16_t, bool>(0x41, false))));
     CHECK((vk_of(108) == std::optional(std::pair<uint16_t, bool>(0x12, true))));

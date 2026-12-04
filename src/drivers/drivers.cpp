@@ -82,21 +82,21 @@ uint8_t percent_from_mv(uint16_t mv) {
 
 using namespace drivers;
 
-TEST(pick_limits_vendor_and_products) {
+TEST_CASE("pick_limits_vendor_and_products") {
     const Pick any;
     CHECK(any.allows(0x1B1C, 0x1B80));
     const Pick vendor{uint16_t{0x1B1C}, {}};
-    CHECK(vendor.allows(0x1B1C, 0x1234) && !vendor.allows(0x0B05, 0x1234));
+    CHECK((vendor.allows(0x1B1C, 0x1234) && !vendor.allows(0x0B05, 0x1234)));
     const Pick chosen{uint16_t{0x1B1C}, {0x1B80}};
-    CHECK(chosen.allows(0x1B1C, 0x1B80) && !chosen.allows(0x1B1C, 0x1B81));
+    CHECK((chosen.allows(0x1B1C, 0x1B80) && !chosen.allows(0x1B1C, 0x1B81)));
 }
 
-TEST(dpi_range_values) {
+TEST_CASE("dpi_range_values") {
     const DpiRange r = dpi_range::Steps{200, 400, 100};
     CHECK((r.values() == std::vector<uint32_t>{200, 300, 400}));
 }
 
-TEST(voltage_curve) {
+TEST_CASE("voltage_curve") {
     CHECK_EQ(percent_from_mv(4200), 100);
     CHECK_EQ(percent_from_mv(3750), 40);
     CHECK_EQ(percent_from_mv(3400), 0);

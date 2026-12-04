@@ -157,7 +157,7 @@ Level battery(uint8_t pct, bool charging) {
 
 } // namespace
 
-TEST(body_fills_with_the_charge) {
+TEST_CASE("body_fills_with_the_charge") {
     const auto low = glyph(battery(30, false));
     const auto high = glyph(battery(90, false));
     CHECK(count(high, GREEN) > 2 * count(low, AMBER));
@@ -170,7 +170,7 @@ TEST(body_fills_with_the_charge) {
     CHECK(count(glyph(battery(1, false)), RED) > 0);
 }
 
-TEST(offline_is_an_empty_grey_mouse) {
+TEST_CASE("offline_is_an_empty_grey_mouse") {
     const auto off = glyph(level::Offline{});
     CHECK(count(off, FRAME_OFF) > 0);
     for (const uint32_t fill : {GREEN, AMBER, RED, BLUE, FRAME}) {
@@ -179,7 +179,7 @@ TEST(offline_is_an_empty_grey_mouse) {
     CHECK_EQ(off.size(), ICON_SIZE * ICON_SIZE);
 }
 
-TEST(glyph_is_symmetric) {
+TEST_CASE("glyph_is_symmetric") {
     const auto px = glyph(battery(60, false));
     for (int32_t y = 0; y < SIZE; y++) {
         for (int32_t x = 0; x < SIZE / 2; x++) {
@@ -194,9 +194,9 @@ TEST(glyph_is_symmetric) {
 }
 
 // Writes the glyphs side by side as a PPM, for a look at them:
-// `tests --ignored tray_preview`, then open the printed file (Rust:
+// `whisker_tests --no-skip --test-case=tray_preview*`, then open the printed file (Rust:
 // `target/tray-preview.ppm`; here the temp folder, there is no target).
-TEST_IGNORED(tray_preview) {
+TEST_CASE("tray_preview" * doctest::skip()) {
     constexpr size_t SCALE = 8;
     constexpr std::array<uint8_t, 3> BG = {0x20, 0x22, 0x28};
     const std::array<Level, 6> levels = {

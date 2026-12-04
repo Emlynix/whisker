@@ -470,7 +470,7 @@ Parsed err(Fail f) {
 
 } // namespace
 
-TEST(hello_must_match_link) {
+TEST_CASE("hello_must_match_link") {
     const Model& cable = util::must(model(0x1B80));
     const Model& dongle = util::must(model(0x1B81));
     const Model& shared = util::must(model(0x1B65));
@@ -485,7 +485,7 @@ TEST(hello_must_match_link) {
     CHECK(accept(shared, 0x1B3D) == nullptr);
 }
 
-TEST(pids_are_unique) {
+TEST_CASE("pids_are_unique") {
     std::vector<uint16_t> all;
     for (const Model& x : MODELS) {
         all.push_back(x.pid);
@@ -497,7 +497,7 @@ TEST(pids_are_unique) {
 }
 
 // Every row is in data/mice.toml with the same DPI range.
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     for (const Model& x : MODELS) {
         const devices::Model* c = devices::listed_as(VID, x.pid, x.name);
         CHECK(c != nullptr);
@@ -512,7 +512,7 @@ TEST(catalogue_agrees) {
     }
 }
 
-TEST(frame_layout) {
+TEST_CASE("frame_layout") {
     const Vec f = util::must(frame(TO_PAIRED, CMD_SET, PROP_DPI_X, 800, 65));
     CHECK_EQ(f.size(), 65u);
     CHECK((Vec(f.begin(), f.begin() + 8) == Vec{0x00, 0x09, 0x01, 0x21, 0x00, 0x20, 0x03, 0x00}));
@@ -522,7 +522,7 @@ TEST(frame_layout) {
     CHECK(frame(TO_DEVICE, CMD_GET, PROP_PID, 0, 6) == std::nullopt);
 }
 
-TEST(reply_parsing) {
+TEST_CASE("reply_parsing") {
     CHECK(parse_reply(bytes({0x00, 0x08, 0x02, 0x00, 0xE8, 0x03, 0x00, 0x00}), CMD_GET) == Parsed(1000));
     CHECK(parse_reply(bytes({0x00, 0x09, 0x02, 0x00, 0x7E, 0x1B, 0x00, 0x00, 0xFF}), CMD_GET) == Parsed(0x1B7E));
     CHECK(parse_reply(bytes({0x00, 0x08, 0x01, 0x00}), CMD_SET) == Parsed(0));
@@ -534,7 +534,7 @@ TEST(reply_parsing) {
     CHECK(parse_reply(std::span<const uint8_t>(), CMD_GET) == err(fail::Other{}));
 }
 
-TEST(battery_and_rates) {
+TEST_CASE("battery_and_rates") {
     CHECK(battery_pct(850) == std::optional<uint8_t>(uint8_t{85}));
     CHECK(battery_pct(1000) == std::optional<uint8_t>(uint8_t{100}));
     CHECK(battery_pct(4) == std::optional<uint8_t>(uint8_t{0}));
@@ -547,7 +547,7 @@ TEST(battery_and_rates) {
     CHECK(rate_code(100, 8000) == std::optional<uint8_t>(uint8_t{1}));
 }
 
-TEST(shared_receiver_needs_mouse) {
+TEST_CASE("shared_receiver_needs_mouse") {
     const Model* p = paired_model(0x1B7E);
     CHECK((p != nullptr && p->name == "Dark Core RGB Pro SE"));
     CHECK(paired_model(0x1BA6) == nullptr);
@@ -557,7 +557,7 @@ TEST(shared_receiver_needs_mouse) {
     CHECK_EQ(target(Link::Shared), TO_PAIRED);
 }
 
-TEST(firmware_version) {
+TEST_CASE("firmware_version") {
     CHECK_EQ(version(0x0A0305), "v5.3.10");
 }
 #endif

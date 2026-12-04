@@ -718,14 +718,14 @@ support = stats-only
 dpi = 400, 800
 )";
 
-TEST(layout_is_a_list_of_parts) {
+TEST_CASE("layout_is_a_list_of_parts") {
     const auto l = layout("left 2, top 1, edge 2, grid 12, tilt, thumbwheel, sniper");
     CHECK(l.has_value());
     if (!l) {
         return;
     }
     CHECK((std::tuple{l->left, l->right, l->top, l->edge, l->grid} == std::tuple<uint8_t, uint8_t, uint8_t, uint8_t, uint8_t>{2, 0, 1, 2, 12}));
-    CHECK(l->tilt && l->thumb_wheel && l->sniper);
+    CHECK((l->tilt && l->thumb_wheel && l->sniper));
     CHECK((layout("plain") == std::expected<Layout, std::string>(devices::layout::PLAIN)));
     for (const std::string_view bad : {"left", "left 0", "left 99", "tilt 2", "left 2, left 3", "wings 2", "left 2 3", "plain, tilt"}) {
         CHECK(!layout(bad).has_value());
@@ -751,7 +751,7 @@ size_t line_of(std::string_view src) {
     return r ? 0 : r.error().line;
 }
 
-TEST(parses_good_input) {
+TEST_CASE("parses_good_input") {
     const auto r = parse(GOOD);
     CHECK(r.has_value());
     if (!r || r->brands.empty() || r->mice.size() < 2) {
@@ -784,14 +784,14 @@ TEST(parses_good_input) {
     CHECK(n.dpi == std::optional<drivers::DpiRange>(drivers::dpi_range::List{{400, 800}}));
 }
 
-TEST(empty_input_is_empty) {
+TEST_CASE("empty_input_is_empty") {
     for (std::string_view src : {"", "\n\n", "# only a comment\n", "\xEF\xBB\xBF"}) {
         const auto d = parse(src);
-        CHECK(d.has_value() && d->brands.empty() && d->mice.empty());
+        CHECK((d.has_value() && d->brands.empty() && d->mice.empty()));
     }
 }
 
-TEST(bad_input_names_the_line) {
+TEST_CASE("bad_input_names_the_line") {
     const std::string brand = "[[brand]]\nid = a\nname = \"A\"\nfamily = asus\n";
     const auto mouse = [&](std::string_view extra) { return brand + "[[mouse]]\nbrand = a\nmodel = \"M\"\nvid = 1\nsupport = full\n" + std::string(extra); };
 
@@ -822,7 +822,7 @@ TEST(bad_input_names_the_line) {
     CHECK_EQ(line_of("[[brand]]\nid = a b\n"), size_t{2});
 }
 
-TEST(shared_receivers_are_checked) {
+TEST_CASE("shared_receivers_are_checked") {
     const std::string brand = "[[brand]]\nid = a\nname = \"A\"\nfamily = hidpp\nauto = 0x046D\nreceivers = 0xC52B\n";
     const auto mouse = [&](std::string_view vid, std::string_view pids) {
         return brand + "[[mouse]]\nbrand = a\nmodel = \"M\"\nvid = " + std::string(vid) + "\npids = " + std::string(pids) + "\nsupport = full\n";
@@ -839,7 +839,7 @@ TEST(shared_receivers_are_checked) {
     CHECK(parse(mouse("0x1532", "0xC52B")).has_value());
 }
 
-TEST(garbage_never_panics) {
+TEST_CASE("garbage_never_panics") {
     std::string bytes;
     for (uint32_t i = 0; i < 4096; i++) {
         bytes.push_back(static_cast<char>(static_cast<uint8_t>((i * 2654435761u) >> 13)));
@@ -853,12 +853,12 @@ TEST(garbage_never_panics) {
     for (size_t end = 0; end < GOOD.size(); end++) {
         const auto r = parse(GOOD.substr(0, end));
         if (!r && !(r.error().line >= 1 && r.error().line <= count)) {
-            ::test::fail(__FILE__, __LINE__, r.error().to_string().c_str());
+            FAIL_CHECK(r.error().to_string());
         }
     }
     for (std::string_view src : {"=", "[[mouse]]\n=", "[[brand]]\nname = \"", "[[brand]]\nname = \"\"\"", "[[mouse]]\ndpi = ..", "[[mouse]]\ndpi = 1.. step"}) {
         if (parse(src).has_value()) {
-            ::test::fail(__FILE__, __LINE__, std::string(src).c_str());
+            FAIL_CHECK(std::string(src));
         }
     }
 }

@@ -211,12 +211,12 @@ Lang system_lang() {
 
 using namespace i18n;
 
-TEST(fill_replaces_in_order) {
+TEST_CASE("fill_replaces_in_order") {
     CHECK_EQ(fill("Stage {} of {}", {"2", "6"}), "Stage 2 of 6");
     CHECK_EQ(fill("no args", {"x"}), "no args");
 }
 
-TEST(locale_names_map_to_languages) {
+TEST_CASE("locale_names_map_to_languages") {
     CHECK_EQ(lang_of("sk-SK"), Lang::Sk);
     CHECK_EQ(lang_of("de_AT.UTF-8"), Lang::De);
     CHECK_EQ(lang_of("zh-CN"), Lang::ZhHans);
@@ -225,7 +225,7 @@ TEST(locale_names_map_to_languages) {
     CHECK_EQ(lang_of("nl-NL"), Lang::En);
 }
 
-TEST(placeholders_match_english) {
+TEST_CASE("placeholders_match_english") {
     const auto count = [](std::string_view s) {
         size_t n = 0;
         for (size_t i = s.find("{}"); i != std::string_view::npos; i = s.find("{}", i + 2)) {

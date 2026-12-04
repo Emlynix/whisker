@@ -844,7 +844,7 @@ Vec vec(std::span<const uint8_t> s) {
 
 } // namespace
 
-TEST(pids_are_unique) {
+TEST_CASE("pids_are_unique") {
     std::vector<uint16_t> all;
     for (const Model& x : MODELS) {
         all.insert(all.end(), x.pids.span().begin(), x.pids.span().end());
@@ -856,7 +856,7 @@ TEST(pids_are_unique) {
 }
 
 // Every row is in data/mice.toml with the same DPI and rates.
-TEST(catalogue_agrees) {
+TEST_CASE("catalogue_agrees") {
     for (const Model& x : MODELS) {
         std::vector<uint32_t> rates;
         for (const Rate& r : *x.rates) {
@@ -876,18 +876,18 @@ TEST(catalogue_agrees) {
     }
 }
 
-TEST(rival3_core_table) {
+TEST_CASE("rival3_core_table") {
     CHECK((dpi(0x1824, 200) == Frames{{0x0B, 0x00, 0x01, 0x01, 0x04}}));
     CHECK((rate(0x1824, 125) == Vec{0x04, 0x00, 0x04}));
     CHECK((rate(0x1824, 1000) == Vec{0x04, 0x00, 0x01}));
 }
 
-TEST(aerox3_core_table) {
+TEST_CASE("aerox3_core_table") {
     CHECK((dpi(0x1836, 200) == Frames{{0x2D, 0x01, 0x01, 0x04}}));
     CHECK((rate(0x1836, 250) == Vec{0x2B, 0x03}));
 }
 
-TEST(air_wired) {
+TEST_CASE("air_wired") {
     // prime_wireless_wired / rival5 vectors.
     CHECK((dpi(0x1842, 100) == Frames{{0x2D, 0x01, 0x00, 0x00}}));
     CHECK((dpi(0x1842, 300) == Frames{{0x2D, 0x01, 0x00, 0x03}}));
@@ -897,7 +897,7 @@ TEST(air_wired) {
     CHECK((rate(0x183C, 125) == Vec{0x2B, 0x04}));
 }
 
-TEST(air_dongle_flag) {
+TEST_CASE("air_dongle_flag") {
     // aerox5_wireless_wireless / aerox3_wireless_wireless vectors.
     CHECK((dpi(0x1852, 18000) == Frames{{0x6D, 0x01, 0x00, 0xD6}}));
     CHECK((dpi(0x1838, 200) == Frames{{0x6D, 0x01, 0x00, 0x02}}));
@@ -906,22 +906,22 @@ TEST(air_dongle_flag) {
     CHECK((mark(Link::RadioFlag, vec(util::must(battery_cmd(Battery::Aerox)).cmd.span())) == Vec{0xD2}));
 }
 
-TEST(prime_fine_linear) {
+TEST_CASE("prime_fine_linear") {
     CHECK((dpi(0x182E, 100) == Frames{{0x61, 0x01, 0x00, 0x02, 0x00}}));
     CHECK((dpi(0x182C, 18000) == Frames{{0x61, 0x01, 0x00, 0x68, 0x01}}));
     CHECK((rate(0x182C, 500) == Vec{0x5D, 0x02}));
 }
 
-TEST(sensei_ten) {
+TEST_CASE("sensei_ten") {
     CHECK((dpi(0x1832, 200) == Frames{{0x55, 0x00, 0x01, 0x01, 0x04, 0x00}}));
     CHECK((rate(0x1832, 125) == Vec{0x54, 0x00, 0x04}));
 }
 
-TEST(rival3_gen2_xyxy) {
+TEST_CASE("rival3_gen2_xyxy") {
     CHECK((dpi(0x1870, 200) == Frames{{0x34, 0x01, 0x00, 0x04, 0x04}}));
 }
 
-TEST(rival3_wireless) {
+TEST_CASE("rival3_wireless") {
     CHECK((dpi(0x1830, 100) == Frames{{0x20, 0x01, 0x01, 0x00, 0x00}}));
     CHECK((dpi(0x1830, 18000) == Frames{{0x20, 0x01, 0x01, 0xD6, 0x00}}));
     CHECK((rate(0x1830, 125) == Vec{0x17, 0x03}));
@@ -929,7 +929,7 @@ TEST(rival3_wireless) {
     CHECK((dpi(0x1872, 200) == Frames{x}));
 }
 
-TEST(legacy_two_stages) {
+TEST_CASE("legacy_two_stages") {
     const Frames r310 = {{0x53, 0x00, 0x01, 0x09, 0x00, 0x42}, {0x53, 0x00, 0x02, 0x09, 0x00, 0x42}};
     CHECK(dpi(0x1720, 1000) == r310);
     CHECK((dpi(0x1722, 12000)[0] == Vec{0x53, 0x00, 0x01, 0x77, 0x00, 0x42}));
@@ -939,13 +939,13 @@ TEST(legacy_two_stages) {
     CHECK((rate(0x1730, 500) == Vec{0x04, 0x00, 0x02}));
 }
 
-TEST(rival650) {
+TEST_CASE("rival650") {
     CHECK((dpi(0x172B, 1000) == Frames{{0x15, 0x01, 0x09}, {0x15, 0x02, 0x09}}));
     CHECK((dpi(0x1726, 12000)[0] == Vec{0x15, 0x01, 0x77}));
     CHECK((rate(0x1726, 125) == Vec{0x17, 0x04}));
 }
 
-TEST(rival110_pmw3326_nearest) {
+TEST_CASE("rival110_pmw3326_nearest") {
     CHECK((dpi(0x1729, 210)[0] == Vec{0x03, 0x01, 0x04}));
     CHECK((dpi(0x1729, 290)[1] == Vec{0x03, 0x02, 0x06}));
     CHECK((dpi(0x1729, 4000)[0] == Vec{0x03, 0x01, 0x5C}));
@@ -954,7 +954,7 @@ TEST(rival110_pmw3326_nearest) {
     CHECK(range(PMW3326) == drivers::DpiRange(drivers::dpi_range::Steps{200, 7200, 100}));
 }
 
-TEST(rounding_matches_rivalcfg) {
+TEST_CASE("rounding_matches_rivalcfg") {
     // matches_value_in_range rounds ties up; find_nearest_choice down.
     CHECK_EQ(code(LEGACY, 150), 1);
     CHECK_EQ(code(LEGACY, 149), 0);
@@ -963,7 +963,7 @@ TEST(rounding_matches_rivalcfg) {
     CHECK_EQ(code(CORE, 251), 0x06);
 }
 
-TEST(battery_replies) {
+TEST_CASE("battery_replies") {
     const auto batt = [](Battery k, std::initializer_list<uint8_t> p) { return parse_battery(k, std::span<const uint8_t>(p.begin(), p.size())); };
     CHECK(batt(Battery::Aerox, {0x92, 0x85}) == std::optional<Charge>(Charge{20, true}));
     CHECK(batt(Battery::Aerox, {0x92, 0x15}) == std::optional<Charge>(Charge{100, false}));
@@ -974,7 +974,7 @@ TEST(battery_replies) {
     CHECK(batt(Battery::Rival, {50}) == std::nullopt);
 }
 
-TEST(report_framing) {
+TEST_CASE("report_framing") {
     const std::array<uint8_t, 1> one = {0x09};
     const std::array<uint8_t, 4> four = {1, 2, 3, 4};
     CHECK((report(one, 4) == std::optional<Vec>(Vec{0x00, 0x09, 0x00, 0x00})));
@@ -985,7 +985,7 @@ TEST(report_framing) {
     CHECK((vec(payload(b)) == Vec{0x03, 0x01}));
 }
 
-TEST(windows_interface_number) {
+TEST_CASE("windows_interface_number") {
     CHECK_EQ(iface_number(R"(\\?\hid#vid_1038&pid_1824&mi_03#7&1b&0&0000#{4d1e55b2})"), 3);
     CHECK_EQ(iface_number(R"(\\?\HID#VID_1038&PID_1720&MI_00&Col02#8&2a)"), 0);
     CHECK_EQ(iface_number(R"(\\?\hid#vid_1038&pid_1700#6&1)"), 0);

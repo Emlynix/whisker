@@ -608,7 +608,7 @@ size_t parts(const devices::Layout& l) {
 
 } // namespace
 
-TEST(mesh_is_the_same_every_time_and_has_all_six_buttons) {
+TEST_CASE("mesh_is_the_same_every_time_and_has_all_six_buttons") {
     const auto a = build(layout::GENERIC), b = build(layout::GENERIC);
     CHECK_EQ(Tests::tris(a).size(), Tests::tris(b).size());
     CHECK(Tests::tris(a).size() > 300);
@@ -618,7 +618,7 @@ TEST(mesh_is_the_same_every_time_and_has_all_six_buttons) {
     }
 }
 
-TEST(drawing_fits_its_box_and_labels_keep_apart) {
+TEST_CASE("drawing_fits_its_box_and_labels_keep_apart") {
     const auto m = build(layout::GENERIC);
     for (const Tri& t : Tests::tris(m)) {
         for (const auto& p : t.pts) {
@@ -642,7 +642,7 @@ TEST(drawing_fits_its_box_and_labels_keep_apart) {
     }
 }
 
-TEST(far_triangles_are_drawn_first) {
+TEST_CASE("far_triangles_are_drawn_first") {
     const auto m = build(layout::GENERIC);
     const auto& tris = Tests::tris(m);
     bool sorted = true;
@@ -652,7 +652,7 @@ TEST(far_triangles_are_drawn_first) {
     CHECK(sorted);
 }
 
-TEST(every_part_of_a_layout_is_drawn_inside_the_box) {
+TEST_CASE("every_part_of_a_layout_is_drawn_inside_the_box") {
     const devices::Layout plain = layout::PLAIN;
     const devices::Layout all = {.left = 255, .right = 255, .top = 255, .edge = 255, .grid = 255, .tilt = true, .thumb_wheel = true, .sniper = true, .hand = devices::Hand::Right};
     const auto full = build(all);

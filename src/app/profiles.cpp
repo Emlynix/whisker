@@ -959,7 +959,7 @@ std::string repeat(char c, size_t n) {
 
 } // namespace
 
-TEST(a_new_profile_is_blank_and_active) {
+TEST_CASE("a_new_profile_is_blank_and_active") {
     AppConfig cfg{};
     cfg.buttons[4] = Action{protocol::action::Disable{}};
     CHECK(add(cfg, Seed::Blank));
@@ -970,7 +970,7 @@ TEST(a_new_profile_is_blank_and_active) {
     CHECK_EQ(cfg.profiles[1].name, "Profile 1");
 }
 
-TEST(a_duplicate_copies_the_working_layout) {
+TEST_CASE("a_duplicate_copies_the_working_layout") {
     AppConfig cfg{};
     cfg.buttons[4] = Action{protocol::action::Disable{}};
     CHECK(add(cfg, Seed::Active));
@@ -988,14 +988,14 @@ TEST(a_duplicate_copies_the_working_layout) {
     CHECK_EQ(cfg.profiles[4].name, repeat('A', PROFILE_NAME_MAX - 2) + " 2");
 }
 
-TEST(the_list_is_full_at_its_limit) {
+TEST_CASE("the_list_is_full_at_its_limit") {
     AppConfig cfg{};
     while (add(cfg, Seed::Blank)) {
     }
     CHECK_EQ(cfg.profiles.size(), PROFILE_MAX);
 }
 
-TEST(delete_activates_the_neighbour_and_undo_puts_it_back) {
+TEST_CASE("delete_activates_the_neighbour_and_undo_puts_it_back") {
     AppConfig cfg{};
     CHECK(add(cfg, Seed::Blank));
     cfg.buttons[3] = Action{protocol::action::Disable{}};
@@ -1017,13 +1017,13 @@ TEST(delete_activates_the_neighbour_and_undo_puts_it_back) {
     CHECK(cfg.buttons[3] == Action{protocol::action::Disable{}});
 }
 
-TEST(the_last_profile_stays) {
+TEST_CASE("the_last_profile_stays") {
     AppConfig cfg{};
     CHECK_EQ(remove(cfg), std::nullopt);
     CHECK_EQ(cfg.profiles.size(), size_t{1});
 }
 
-TEST(rows_count_what_a_profile_changes) {
+TEST_CASE("rows_count_what_a_profile_changes") {
     using protocol::Edge;
     using protocol::MacroEvent;
     AppConfig cfg{};
@@ -1036,7 +1036,7 @@ TEST(rows_count_what_a_profile_changes) {
     CHECK_EQ(r[0].name, "Default");
 }
 
-TEST(the_list_is_the_chosen_mouses_own) {
+TEST_CASE("the_list_is_the_chosen_mouses_own") {
     AppConfig cfg = on_mouse(LIONEL);
     CHECK(add(cfg, Seed::Blank));
     cfg.device = std::string(OTHER);
@@ -1060,7 +1060,7 @@ TEST(the_list_is_the_chosen_mouses_own) {
     CHECK_EQ(cfg.profiles.size(), size_t{3});
 }
 
-TEST(export_takes_the_active_profile_or_all) {
+TEST_CASE("export_takes_the_active_profile_or_all") {
     AppConfig cfg = on_mouse(LIONEL);
     CHECK(add(cfg, Seed::Blank));
     cfg.buttons[4] = Action{protocol::action::Disable{}};
@@ -1078,7 +1078,7 @@ TEST(export_takes_the_active_profile_or_all) {
     CHECK_EQ(all_name, "whisker-profiles.whisker");
 }
 
-TEST(import_adds_profiles_to_their_mouse) {
+TEST_CASE("import_adds_profiles_to_their_mouse") {
     AppConfig cfg = on_mouse(LIONEL);
     cfg.profiles[0].name = "Work";
     // An own name; made for no mouse; for another mouse; for an unknown one.
@@ -1108,7 +1108,7 @@ TEST(import_adds_profiles_to_their_mouse) {
     CHECK((again == Imported{.here = 1, .same = 2, .skipped = 1}));
 }
 
-TEST(a_backup_is_restored_over_untouched_profiles) {
+TEST_CASE("a_backup_is_restored_over_untouched_profiles") {
     // The backup: two profiles of the Lionel, the second active; one of another mouse.
     AppConfig old = on_mouse(LIONEL);
     old.buttons = SWAPPED;
@@ -1134,7 +1134,7 @@ TEST(a_backup_is_restored_over_untouched_profiles) {
     CHECK_EQ(cfg.profiles.size(), size_t{3});
 }
 
-TEST(import_stops_at_a_mouses_limit) {
+TEST_CASE("import_stops_at_a_mouses_limit") {
     AppConfig cfg = on_mouse(LIONEL);
     cfg.profiles[0].name = "Mine";
     std::vector<Profile> many;
@@ -1146,14 +1146,14 @@ TEST(import_stops_at_a_mouses_limit) {
     CHECK_EQ(own(cfg).size(), PROFILE_MAX);
 }
 
-TEST(the_import_note_says_what_the_list_does_not_show) {
+TEST_CASE("the_import_note_says_what_the_list_does_not_show") {
     CHECK_EQ(import_note(Imported{}), "No profiles to import in this file.");
     CHECK_EQ(import_note(Imported{.here = 2}), "Profiles imported: 2");
     const Imported mixed{.here = 0, .elsewhere = 5, .same = 1, .skipped = 2, .layout = false};
     CHECK_EQ(import_note(mixed), "Profiles imported: 0 · for other mice: 5 · already there: 1 · skipped: 2");
 }
 
-TEST(the_app_in_focus_picks_the_working_profile) {
+TEST_CASE("the_app_in_focus_picks_the_working_profile") {
     AppConfig cfg = on_mouse(LIONEL);
     CHECK(add(cfg, Seed::Blank));
     CHECK(cfg.activate(0));
@@ -1177,7 +1177,7 @@ TEST(the_app_in_focus_picks_the_working_profile) {
     CHECK_EQ(auto_target(cfg, "explorer.exe", OWN), std::optional<size_t>(1));
 }
 
-TEST(a_profile_with_an_app_is_never_the_chosen_one) {
+TEST_CASE("a_profile_with_an_app_is_never_the_chosen_one") {
     // The usual way: make a profile, give it the game.
     AppConfig cfg = on_mouse(LIONEL);
     cfg.auto_profiles = true;
@@ -1201,7 +1201,7 @@ TEST(a_profile_with_an_app_is_never_the_chosen_one) {
     CHECK_EQ(cfg.profiles[3].app, "");
 }
 
-TEST(a_program_has_one_profile_of_a_mouse) {
+TEST_CASE("a_program_has_one_profile_of_a_mouse") {
     AppConfig cfg = on_mouse(LIONEL);
     CHECK(add(cfg, Seed::Blank));
     set_app(cfg, "game.exe");
@@ -1213,7 +1213,7 @@ TEST(a_program_has_one_profile_of_a_mouse) {
     CHECK_EQ(cfg.profiles[0].app, "");
 }
 
-TEST(recent_apps_keep_the_last_seen_first) {
+TEST_CASE("recent_apps_keep_the_last_seen_first") {
     std::vector<std::string> recent;
     for (std::string_view app : {"a.exe", "b.exe", "A.EXE"}) {
         note_app(recent, app);
@@ -1225,7 +1225,7 @@ TEST(recent_apps_keep_the_last_seen_first) {
     CHECK_EQ(recent.size(), RECENT_APPS);
 }
 
-TEST(a_name_is_typed_from_keys) {
+TEST_CASE("a_name_is_typed_from_keys") {
     const shell::Mods plain{};
     const shell::Mods shift{.shift = true};
     const std::array<std::pair<uint16_t, shell::Mods>, 8> keys = {{

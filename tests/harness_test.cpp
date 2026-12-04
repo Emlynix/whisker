@@ -2,7 +2,7 @@
 #include "test.hpp"
 #include "util.hpp"
 
-TEST(util_integers_behave_like_rust) {
+TEST_CASE("util_integers_behave_like_rust") {
     CHECK_EQ(util::saturating_sub<uint8_t>(3, 5), 0);
     CHECK_EQ(util::saturating_add<uint8_t>(250, 10), 255);
     CHECK_EQ(util::to_int<uint8_t>(300.7f), 255);
@@ -10,7 +10,7 @@ TEST(util_integers_behave_like_rust) {
     CHECK(!util::checked_mul<uint32_t>(0x10000, 0x10000));
 }
 
-TEST(util_strings_behave_like_rust) {
+TEST_CASE("util_strings_behave_like_rust") {
     CHECK_EQ(util::trim("  a b\r\n"), "a b");
     CHECK_EQ(util::split("a,,b", ',').size(), 3u);
     CHECK_EQ(utf8::count("Slovenčina"), 10u);
@@ -18,7 +18,7 @@ TEST(util_strings_behave_like_rust) {
     CHECK_EQ(util::format("%.2f km", 1.275), "1.27 km");
 }
 
-TEST(channel_delivers_in_order) {
+TEST_CASE("channel_delivers_in_order") {
     util::Channel<int> ch;
     ch.send(1);
     ch.send(2);

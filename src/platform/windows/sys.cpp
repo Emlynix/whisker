@@ -228,7 +228,7 @@ void init_runtime() {}
 #ifdef WHISKER_TESTS
 #include "test.hpp"
 
-TEST(only_web_links_open) {
+TEST_CASE("only_web_links_open") {
     using platform::is_web_url;
     CHECK(is_web_url("https://github.com/Emlynix/whisker"));
     CHECK(!is_web_url("file:///C:/Windows/System32/calc.exe"));
@@ -236,12 +236,12 @@ TEST(only_web_links_open) {
     CHECK(!is_web_url("https://x.y/a b"));
 }
 
-TEST(os_version_names_windows_and_build) {
+TEST_CASE("os_version_names_windows_and_build") {
     const std::string v = platform::os_version();
     CHECK(v.starts_with("Windows 1"));
     const std::string_view b = std::string_view(v).substr(v.rfind(' ') + 1);
     uint32_t n = 0;
     const auto [end, ec] = std::from_chars(b.data(), b.data() + b.size(), n);
-    CHECK(ec == std::errc{} && end == b.data() + b.size() && !b.empty());
+    CHECK((ec == std::errc{} && end == b.data() + b.size() && !b.empty()));
 }
 #endif
