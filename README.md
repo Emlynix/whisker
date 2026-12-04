@@ -23,6 +23,7 @@ The version is in `build.zig.zon`.
 
 - `tools/check.sh`: compile chosen files and run their tests.
 - `tools/shots.ps1`, `tools/shots.sh`: screenshots of a debug build in demo mode.
-- `tools/diff.ps1`: pixel comparison of two screenshot sets.
+- `tools/diff.ps1`, `tools/pngdiff.py`: pixel comparison of two screenshot sets.
+- `tools/broadway_click.py`: clicks into a window on a GTK Broadway display (`shots.sh`).
 
 Licensed under GPL-3.0-or-later. © 2026 Emlynix s.r.o.
