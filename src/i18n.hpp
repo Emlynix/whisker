@@ -309,6 +309,85 @@ enum class T : size_t {
     AutostartLater,
     // Update dialog: the changelog was cut; opens the release page.
     FullNotes,
+    // Detect dialog: the mice shown are the last list, a new one is being read.
+    DetectRefetching,
+    // Notice after a run that crashed or was closed while hung.
+    CrashTitle,
+    CrashText,
+    ShowLog,
+    // Report view: the text shown goes to the developers.
+    Send,
+    Sending,
+    // `{}` = the report id to quote.
+    Sent,
+    SendFailed,
+    // Where "Send" takes the text.
+    SendHint,
+    LogCaption,
+    // Copies the id of the sent report.
+    CopyId,
+    // Sidebar: pages of the PRO version.
+    PageProfiles,
+    PageOverlay,
+    // Overview: link to the DPI page.
+    EditStages,
+    // On a panel of the PRO version.
+    ProOnly,
+    // DPI page: title of the list, and `{}` = number of one stage.
+    Stages,
+    StageN,
+    // Settings › Appearance: the effects panel.
+    Effects,
+    FxMotion,
+    FxTexture,
+    FxNote,
+    // Profiles page: buttons of the list.
+    ProfileNew,
+    ProfileDuplicate,
+    ProfileRename,
+    ProfileDelete,
+    // Overview panel and the tray menu: the active profile.
+    Profile,
+    ProfileManage,
+    // Name shown for a profile that was never named.
+    ProfileDefault,
+    // `{}` = number of a new profile.
+    ProfileN,
+    ColName,
+    ProfileActive,
+    ProfileNote,
+    // While a profile name is typed.
+    RenameHint,
+    // `{}` = name of the deleted profile.
+    ToastProfileDeleted,
+    // `{}` = the remembered mouse that was connected.
+    SwitchedTo,
+    // Profiles page: the active profile, or all of them, to a file and back.
+    ProfileExport,
+    ProfileExportAll,
+    ProfileImport,
+    // `{}` = name of the written file.
+    ToastExported,
+    ToastExportFailed,
+    // `{}` = number of profiles taken from the file.
+    ToastImported,
+    ToastImportNone,
+    // Parts of the import toast after "Profiles imported: N"; `{}` = a count.
+    ImportElsewhere,
+    ImportSame,
+    ImportSkipped,
+    // Profiles page: profiles that follow the app in focus.
+    AutoSwitch,
+    AutoSwitchOn,
+    AutoNote,
+    AutoUnknown,
+    ColApp,
+    AppChoose,
+    AppClear,
+    // Dialog: `{}` = name of the profile the app is chosen for.
+    AppPickTitle,
+    AppPickHint,
+    AppPickEmpty,
 };
 
 enum class Lang {

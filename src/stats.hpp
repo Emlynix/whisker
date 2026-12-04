@@ -89,6 +89,9 @@ private:
 
 uint64_t unix_now();
 
+// Last measured report rate, if recent; `None` before the statistics run.
+std::optional<uint32_t> measured_now();
+
 // Hours of battery left from the discharge since the last charge, e.g.
 // 80 % -> 70 % over 10 h with 70 % left gives 70 h. `None` if too little data.
 std::optional<double> hours_left(std::span<const BatterySample> samples);

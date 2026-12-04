@@ -50,66 +50,102 @@ struct Color {
     bool operator==(const Color&) const = default;
 };
 
-// Type ramp (Fluent 2): the only text sizes of the UI.
+// Type ramp: the only text styles of the UI. Two faces with strict
+// roles: `Ui` (Inter) for words, `Mono` (JetBrains Mono) for numbers,
+// values, the page title and tags.
 //
-//  Caption 12   notes, axis labels      Subtitle 20  dialog titles, tile values
-//  Label   12   UPPER-CASE captions     Title    28  page titles, card values
-//  Body    14   text, rows, buttons     Hero     40  battery level
-//  Large   16   emphasis, tile titles
+//  Ui    Caption 12  notes, descriptions     Mono  Tag     10  PRO tag
+//        Label   12  small captions                Key     11  key caps, scales
+//        Body    13  text, rows, buttons           Fine    12  second line of a segment
+//        Large   14  emphasis                      Value   13  values, segments, inputs
+//        Subtitle 16 dialog titles                 AppName 12  "WHISKER", spaced
+//                                                  Title   18  page title, spaced
+//                                                  Hero    28  big numbers, tightened
+//                                                  Term    14  cells of the text mode
 enum class Size {
     Caption,
-    // Upper-case section caption: Semibold, letter-spaced.
     Label,
     Body,
     Large,
     Subtitle,
+    Tag,
+    Key,
+    Fine,
+    Value,
+    AppName,
     Title,
     Hero,
+    Term,
 };
 
-// Optical size of the UI font: Text cut for small sizes, Display from 20 px.
-// Linux: one family (Pango).
+// Font family of a text style.
 enum class Face {
-    Text,
-    Display,
+    Ui,
+    Mono,
 };
 
-// `impl Size`. `DISPLAY_FROM` and `LABEL_TRACKING` are private in Rust;
-// they sit here because the functions are constexpr.
+// `impl Size`.
 namespace size {
-
-inline constexpr float DISPLAY_FROM = 20.0f;
-inline constexpr float LABEL_TRACKING = 0.4f;
 
 constexpr float px(Size self) {
     switch (self) {
+    case Size::Tag:
+        return 10.0f;
+    case Size::Key:
+        return 11.0f;
     case Size::Caption:
     case Size::Label:
+    case Size::Fine:
+    case Size::AppName:
         return 12.0f;
     case Size::Body:
-        return 14.0f;
+    case Size::Value:
+        return 13.0f;
     case Size::Large:
-        return 16.0f;
+    case Size::Term:
+        return 14.0f;
     case Size::Subtitle:
-        return 20.0f;
+        return 16.0f;
     case Size::Title:
-        return 28.0f;
+        return 18.0f;
     case Size::Hero:
-        return 40.0f;
+        return 28.0f;
     }
-    return 14.0f;
+    return 13.0f;
 }
 
-// Extra space after each character, in DIPs.
+// Extra space after each character, in DIPs (negative tightens):
+// 0.1 em for the tag and the app name, 0.04 em for the page title,
+// -0.03 em for big numbers.
 constexpr float tracking(Size self) {
-    if (self == Size::Label) {
-        return LABEL_TRACKING;
+    switch (self) {
+    case Size::Tag:
+        return 1.0f;
+    case Size::AppName:
+        return 1.2f;
+    case Size::Title:
+        return 0.72f;
+    case Size::Hero:
+        return -0.84f;
+    default:
+        return 0.0f;
     }
-    return 0.0f;
 }
 
 constexpr Face face(Size self) {
-    return px(self) >= DISPLAY_FROM ? Face::Display : Face::Text;
+    switch (self) {
+    case Size::Tag:
+    case Size::Key:
+    case Size::Fine:
+    case Size::Value:
+    case Size::AppName:
+    case Size::Title:
+    case Size::Hero:
+    case Size::Term:
+        return Face::Mono;
+    default:
+        return Face::Ui;
+    }
 }
 
 } // namespace size
@@ -155,7 +191,9 @@ struct Seg : std::variant<seg::Move, seg::Line, seg::Curve, seg::Close> {
 
 enum class Weight {
     Normal,
+    Medium,
     Semibold,
+    // The bundled fonts end at Semibold: drawn as that.
     Bold,
 };
 

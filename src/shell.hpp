@@ -53,6 +53,12 @@ struct Hooks {
     void (*focus_lost)() = nullptr;
 };
 
+// Which file dialog `window::ask_file` shows.
+enum class FileAsk {
+    Open,
+    Save,
+};
+
 // Modifier keys held right now (for shortcut capture).
 struct Mods {
     bool ctrl = false;
@@ -125,8 +131,14 @@ public:
     // The pointer left the window.
     void leave();
 
+    // The point is on the empty part of the title bar: a press there
+    // moves the window (the platform window does that, not the app).
+    bool caption_at(float x, float y) const;
+
 private:
     std::optional<view::Hit> hit_at(float x, float y) const;
+    // Something to press at the point; the caption is not.
+    std::optional<view::Hit> control_at(float x, float y) const;
 
     std::vector<view::Hit> hits_;
     std::optional<view::Act> hot_;

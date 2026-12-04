@@ -167,6 +167,9 @@ void add(void (*on)(::tray::TrayAction));
 
 void update(::tray::Level level, std::string_view tip);
 
+// The menu's profile list, the active one marked; none hides "Profile".
+void set_profiles(std::span<const std::string> names, size_t active);
+
 // Hides the item (the process ends right after).
 void remove();
 

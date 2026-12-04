@@ -25,19 +25,32 @@
 //
 // `window` — one app window on the UI thread, plus the tray icon:
 // - `create(title, w, h, Hooks) -> bool`: hidden window of `w` x `h` DIPs
-//   and tray icon; input goes through `shell::Pointer` into `Hooks`.
+//   and tray icon; input goes through `shell::Pointer` into `Hooks`. The
+//   window has no system title bar: the app draws its own, and a press
+//   where `Pointer::caption_at` says so moves the window.
 // - `run()`: event loop until `quit`.
 // - `post(f)`: run `f` on the UI thread; callable from any thread (wake).
 // - `invalidate()`, `show()`, `quit()`: repaint, raise, close for good.
+// - `is_active() -> bool`: the window is the one the user works in
+//   (animations stop otherwise).
+// - `minimize()`, `close()`: the app's own window buttons; `close` hides
+//   the window (`Hooks::hidden`), the app stays in the tray.
 // - `set_timer(id, ms)`, `kill_timer(id)`: repeating timer to `Hooks::timer`.
-// - `set_title_colors(TitleColors)`: title bar in the theme's colours.
-//   Windows 11 sets caption, text and border colours; Windows 10 only
-//   switches dark/light (`shade`). Linux: the GTK header bar styled in the colours, plus the dark/light variant.
+// - `set_title_colors(TitleColors)`: what the OS still draws around the
+//   window, in the theme's colours. Windows 11: the border; Windows 10:
+//   dark/light (`shade`). Linux: the dark/light variant of GTK.
 // - `modifiers() -> shell::Mods`: modifier keys held now.
 // - `set_clipboard(text) -> bool`: replaces the clipboard with plain text
 //   (the window owns it on Windows).
 // - `set_tray(tray::Level, tip)`: battery glyph (`tray::glyph`) and tooltip.
-//   Tray clicks arrive as `Hooks::tray` (left = open, menu = open/about/quit).
+//   Tray clicks arrive as `Hooks::tray` (double click = open, menu = open/about/quit).
+// - `set_tray_profiles(names, active)`: the menu's "Profile" list, the
+//   active one marked; a pick arrives as `TrayAction::Profile`. No names,
+//   no list.
+// - `ask_file(shell::FileAsk, title, name, ext, done)`: the system's
+//   "Open" or "Save as" dialog for files `*.ext`, `name` proposed. It
+//   opens after the current event is handled; `done` gets the chosen
+//   path, or `None` if it was cancelled, on the UI thread.
 // - `notify(title, text)`: system notification from the tray icon; a click
 //   on it arrives as `TrayAction::Open`. Windows: tray balloon (`NIF_INFO`,
 //   shown as a toast). Linux: `org.freedesktop.Notifications`.
@@ -81,6 +94,10 @@
 // on its own thread for every mouse report, also while unfocused;
 // `has_vendor(dev, vid) -> bool` for the device id of a report.
 //
+// `crash` — `install()`: from now on a crash of the process (Windows:
+// unhandled exception, Linux: fatal signal) leaves a `log::crash_raw`
+// line before the OS ends it as usual.
+//
 // `autostart` — start hidden at login (`TRAY_ARG`), installed copy only:
 // `is_enabled() -> bool`, `set(Autostart) -> bool`.
 //
@@ -98,6 +115,9 @@
 // cookies or credentials sent; body cut off past `limit` (`TooLarge`),
 // whole request bounded by `timeout`. Windows: WinHTTP. Linux:
 // `/usr/bin/curl` with fixed arguments.
+//
+// `post(&Fetch, body) -> Result<Reply, NetError>`: the same as a POST
+// with `body` as `text/plain; charset=utf-8`.
 //
 // `UPDATE_KIND: UpdateKind` — how a downloaded update is installed:
 // Windows swaps the exe in place, Linux opens the release page.
@@ -136,6 +156,7 @@ struct ReportLayout;
 namespace shell {
 struct Hooks;
 struct Mods;
+enum class FileAsk;
 } // namespace shell
 
 namespace stats {
@@ -221,6 +242,26 @@ struct Fetch {
     std::chrono::milliseconds timeout{0};
 };
 
+// What the body of a POST is, for its `Content-Type`.
+enum class Content {
+    Text,
+    Json,
+};
+
+// `impl Content`.
+namespace content {
+// The header line, e.g. `Content-Type: application/json; charset=utf-8`.
+constexpr std::string_view header(Content self) {
+    switch (self) {
+    case Content::Text:
+        return "Content-Type: text/plain; charset=utf-8";
+    case Content::Json:
+        return "Content-Type: application/json; charset=utf-8";
+    }
+    return "Content-Type: text/plain; charset=utf-8";
+}
+} // namespace content
+
 struct Reply {
     uint16_t status = 0;
     // `Location` header of a redirect.
@@ -301,6 +342,18 @@ std::vector<std::string> args(int argc, char** argv);
 // process. Windows: nothing to do.
 void init_runtime();
 
+// `foreground_app() -> Option<String>`: file name of the program whose
+// window is in focus, e.g. "game.exe"; `None` when it cannot be told.
+// Windows: `None` when no window is, or its process may not be asked (a
+// program run as administrator). Linux: asked through GDK, which knows
+// the active window under X11 only; `None` under Wayland, or when the
+// window names no process (e.g. "firefox").
+std::optional<std::string> foreground_app();
+
+// `foreground_known() -> bool`: whether this system tells it at all
+// (Windows: yes; Linux: under X11, not under Wayland).
+bool foreground_known();
+
 // Debug builds: `WHISKER_DEMO` keeps the app off all hardware and other
 // instances, so screenshots are repeatable: no HID, no input hook, no
 // single-instance claim.
@@ -329,6 +382,15 @@ void invalidate();
 
 void show();
 
+// The window is the foreground one.
+bool is_active();
+
+// Minimizes to the taskbar.
+void minimize();
+
+// The app's close button: the same as the system's.
+void close();
+
 // Closes the window for good (Linux: removes the tray item) and ends `run`.
 void quit();
 
@@ -337,10 +399,9 @@ void set_timer(size_t id, uint32_t ms);
 
 void kill_timer(size_t id);
 
-// Title bar in the theme's colours. Windows 11 takes caption, text and
-// border colours; Windows 10 refuses them and keeps the dark/light bar.
-// Linux: header bar background, title and button glyphs, bottom border;
-// the GTK dark variant for the rest.
+// What the OS still draws around the window, in the theme's colours.
+// Windows 11: the border; Windows 10: dark/light (`shade`). Linux: the
+// dark/light variant of GTK.
 void set_title_colors(TitleColors c);
 
 // Modifier keys held now (Linux: Super counts as the Windows key).
@@ -350,7 +411,21 @@ void set_title_colors(TitleColors c);
 // Windows, Linux stores it so it survives the app.
 bool set_clipboard(std::string_view text);
 
+// Unicode text on the clipboard, at most `limit` characters of it
+// (Windows: UTF-16 units).
+std::optional<std::string> clipboard_text(size_t limit);
+
 void set_tray(::tray::Level level, std::string_view tip);
+
+// The tray menu's profile list, the active one marked; none hides it.
+void set_tray_profiles(std::span<const std::string> names, size_t active);
+
+// Shows a file dialog once the current message is handled, so the
+// caller's state is free while the dialog runs its own message loop.
+// `done` gets the chosen path, or `None` if it was cancelled, on the UI
+// thread.
+void ask_file(::shell::FileAsk ask, std::string_view title, std::string_view name, std::string_view ext,
+              std::move_only_function<void(std::optional<std::filesystem::path>)> done);
 
 // System notification from the tray icon; a click on it opens the window.
 void notify(std::string_view title, std::string_view text);
@@ -395,13 +470,23 @@ public:
     void begin(cairo_t* cr, float w, float h);
 #endif
 
+    // A `Gfx` without a window: frames go to memory (`begin_offscreen`).
+    static std::optional<Gfx> offscreen();
+
+    // Starts a frame of `w` x `h` physical pixels on a clear ground;
+    // `scale` physical pixels make one DIP.
+    bool begin_offscreen(uint32_t w, uint32_t h, float scale);
+
+    // Ends the frame: its pixels as B, G, R, A bytes with the alpha
+    // multiplied in, rows from the top. Valid until the next frame.
+    std::optional<std::span<const uint8_t>> end_offscreen();
+
     // Ends the frame. Windows: a lost device drops the target so the next
     // frame rebuilds it.
     void end();
 
     // Windows: frees the render target while the window is hidden; rebuilt
-    // on next paint. Linux: re-reads the UI font while the window is hidden
-    // (it may change).
+    // on next paint. Linux: nothing to free.
     void release();
 
     void clear(::gfx::Color c) const;
@@ -556,6 +641,17 @@ bool has_vendor(size_t dev, uint16_t vid);
 
 } // namespace input
 
+// ---- crash ------------------------------------------------------------------
+
+namespace crash {
+
+// From now on a crash of the process (Windows: unhandled exception,
+// Linux: fatal signal) leaves a `log::crash_raw` line before the OS
+// ends it as usual.
+void install();
+
+} // namespace crash
+
 // ---- autostart --------------------------------------------------------------
 
 namespace autostart {
@@ -614,6 +710,12 @@ void listen(std::function<void()> on_show, std::function<void()> on_quit);
 namespace net {
 
 std::expected<Reply, NetError> get(const Fetch& req);
+
+// The same as `get`, as a POST with `body` as `text/plain; charset=utf-8`.
+std::expected<Reply, NetError> post(const Fetch& req, std::span<const uint8_t> body);
+
+// POST of a body of the given kind.
+std::expected<Reply, NetError> post_as(const Fetch& req, std::span<const uint8_t> body, Content content);
 
 } // namespace net
 

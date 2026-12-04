@@ -12,18 +12,43 @@ namespace theme {
 
 using gfx::Color;
 
+// Colors of one theme, by role (design tokens). Themes change colors
+// only: layout, sizes and fonts are the same in all of them.
+//
+//  side  title bar, sidebar, status bar     line   hairlines, dividers
+//  bg    content area                       line2  control borders
+//  panel panels, dialogs                    input  inputs, selects, segments
+//  sel   selected nav item, hover           track  slider and progress track
+//  acc   accent as TEXT and outlines        acc_fill  accent as FILL
+//  acc_on  text on acc_fill                 acc_soft  selected segment / row
 struct Theme {
     std::string_view id;
     std::string_view name;
     bool dark;
     Color bg;
+    Color side;
+    Color panel;
+    Color sel;
+    Color line;
+    Color line2;
+    Color text;
+    // Secondary text; passes 4.5:1 (WCAG AA) on `bg`, `side` and `panel`.
+    Color muted;
+    Color acc;
+    Color acc_fill;
+    Color acc_on;
+    Color acc_soft;
+    Color ok;
+    Color input;
+    Color track;
+    Color warn;
+    Color bad;
+    Color scrim;
+    // Names from before the redesign, until every screen is redrawn.
     Color card;
     Color card_hi;
     Color border;
     Color hover;
-    Color text;
-    Color muted;
-    // Secondary text, still >= 4.5:1 (WCAG AA) on `bg`, `card`, `card_hi`.
     Color subtle;
     // Decoration and disabled items only, never information.
     Color faint;
@@ -32,12 +57,10 @@ struct Theme {
     Color accent_hover;
     Color on_accent;
     Color good;
-    Color warn;
-    Color bad;
-    Color scrim;
 };
 
-extern const std::array<Theme, 9> THEMES;
+// The design's four palettes. More can follow; a theme is only colors.
+extern const std::array<Theme, 4> THEMES;
 
 namespace choice {
 

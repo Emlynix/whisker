@@ -1,7 +1,7 @@
 # Porting Whisker from Rust to C++
 
 Source of truth: the Rust repo at `Z:\WORK\white_shark\whisker` (commit
-`ab21a82`). Goal: the same app, 1:1 in look and behaviour, in C++23.
+`5ab8d68`, branch `master`). Goal: the same app, 1:1 in look and behaviour, in C++23.
 Port, do not redesign: same modules, same names, same constants, same
 order of operations, same comments.
 
@@ -136,7 +136,8 @@ src/a.hpp src/b.cpp` only checks that the files compile.
 
 - `build/gen/embed_*.inc` (made by CMake, `tools/embed.cmake`): the bytes
   of `data/mice.toml`, `src/devices/snapshot.txt`,
-  `bundle/linux/70-whisker.rules` and `assets/icon.ico`. Use them where
+  `bundle/linux/70-whisker.rules`, `assets/icon.ico` and the five
+  `assets/fonts/*.ttf` (`embed_inter_regular_ttf.inc`, …). Use them where
   Rust has `include_str!` / `include_bytes!`:
 
   ```cpp
@@ -146,9 +147,12 @@ src/a.hpp src/b.cpp` only checks that the files compile.
   const std::string_view MICE(reinterpret_cast<const char*>(MICE_BYTES), sizeof MICE_BYTES);
   ```
 
-- `src/i18n_tables.inc`: the 13 translation tables (`EN`, `SK`, … as
-  `constexpr std::array<std::string_view, COUNT>`), converted by script
-  from `i18n.rs`. `i18n.cpp` includes it; do not retype the tables.
+- `src/i18n_tables.inc` and the `enum class T` in `i18n.hpp`: the 13
+  translation tables (`EN`, `SK`, … as
+  `constexpr std::array<std::string_view, COUNT>`) and their keys,
+  generated from Rust's `i18n.rs` by
+  `python tools/i18n_convert.py --git ../whisker master`. `i18n.cpp`
+  includes the tables; never edit either by hand, re-run the script.
 - `WHISKER_VERSION` (a string literal define) is `env!("CARGO_PKG_VERSION")`.
 
 ## Conventions fixed by the headers

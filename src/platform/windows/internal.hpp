@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -13,6 +14,10 @@
 #include <string_view>
 
 #include "tray.hpp"
+
+namespace shell {
+enum class FileAsk;
+}
 
 namespace platform {
 
@@ -123,6 +128,9 @@ namespace tray {
 // Message the shell sends to our window for icon clicks.
 inline constexpr UINT WM_TRAY = WM_APP + 2;
 
+// The menu's profile list; none hides it.
+void set_profiles(std::span<const std::string> names, size_t active);
+
 // Adds the icon; call again after Explorer restarts.
 void add(HWND hwnd, std::string_view tip);
 
@@ -134,10 +142,22 @@ void notify(HWND hwnd, std::string_view title, std::string_view text);
 
 void remove(HWND hwnd);
 
-// Handles `WM_TRAY`: left click or a click on our notification opens,
-// right click shows the menu.
+// Handles `WM_TRAY`: a double click or a click on our notification
+// opens, right click shows the menu.
 std::optional<::tray::TrayAction> on_message(HWND hwnd, LPARAM lparam);
 
 } // namespace tray
+
+// ---- dialog (dialog.cpp) ----------------------------------------------------
+
+// The system's "Open" and "Save as" dialogs (`comdlg32`).
+namespace dialog {
+
+// Asks for a file with the extension `ext`; `name` is the proposed file
+// name. Blocks until the dialog closes; `None` if it was cancelled.
+std::optional<std::filesystem::path> ask(HWND owner, ::shell::FileAsk ask, std::string_view title, std::string_view name,
+                                         std::string_view ext);
+
+} // namespace dialog
 
 } // namespace platform

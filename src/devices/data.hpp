@@ -64,6 +64,7 @@ struct MouseRec {
     std::vector<uint32_t> rates;
     std::vector<uint32_t> stage_dpi;
     std::optional<uint8_t> buttons;
+    std::optional<Layout> layout;
 };
 
 // The whole file, records in file order.
@@ -74,5 +75,9 @@ struct Data {
 
 // Parses the catalogue file.
 std::expected<Data, ParseError> parse(std::string_view src);
+
+// `left 2, top 1, tilt`: counted parts with their number, the others
+// as bare words; `plain` alone for none.
+std::expected<Layout, std::string> layout(std::string_view v);
 
 } // namespace devices::data

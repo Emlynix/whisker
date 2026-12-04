@@ -35,7 +35,12 @@ set(EMBEDS
     "data/mice.toml|embed_mice_toml.inc"
     "src/devices/snapshot.txt|embed_snapshot_txt.inc"
     "bundle/linux/70-whisker.rules|embed_udev_rules.inc"
-    "assets/icon.ico|embed_icon_ico.inc")
+    "assets/icon.ico|embed_icon_ico.inc"
+    "assets/fonts/Inter-Regular.ttf|embed_inter_regular_ttf.inc"
+    "assets/fonts/Inter-Medium.ttf|embed_inter_medium_ttf.inc"
+    "assets/fonts/Inter-SemiBold.ttf|embed_inter_semibold_ttf.inc"
+    "assets/fonts/JetBrainsMono-Medium.ttf|embed_jetbrainsmono_medium_ttf.inc"
+    "assets/fonts/JetBrainsMono-SemiBold.ttf|embed_jetbrainsmono_semibold_ttf.inc")
 set(GEN_FILES)
 foreach(pair ${EMBEDS})
     string(REPLACE "|" ";" pair "${pair}")

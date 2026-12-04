@@ -163,6 +163,9 @@ struct Probed : std::variant<probed::Driver, probed::Status, probed::Refused> {
 struct Probe {
     Target target;
     Probed got;
+    // More the driver read for the bug report, one line each (HID++:
+    // feature table, onboard mode).
+    std::vector<std::string> notes;
 };
 
 namespace event {

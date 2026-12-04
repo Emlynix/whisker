@@ -1,9 +1,15 @@
-// Tray icon content: the charge level and a battery glyph whose fill
-// shows it. Platform backends put the glyph into the notification area.
+// Tray icon content: the charge level and the logo, whose body fills
+// like a battery. Platform backends put the glyph into the notification
+// area.
 //
-//   +--------------+-+
-//   |██████████    | |   green > 50 %, amber > 20 %, red below,
-//   +--------------+-+   blue while charging, empty when offline
+//      ╲        ╱
+//       ─── ■ ───     whiskers and nose
+//      ╱        ╲
+//       ┌──┬──┐
+//       ├──┴──┤       body: fills from the bottom with the charge:
+//       │█████│       green > 50 %, amber > 20 %, red below,
+//       │█████│       blue while charging, empty when offline
+//       └─────┘
 #pragma once
 
 #include <cstddef>
@@ -16,10 +22,26 @@ namespace tray {
 // Edge of the square glyph in pixels.
 inline constexpr size_t ICON_SIZE = 32;
 
-enum class TrayAction {
-    Open,
-    About,
-    Quit,
+namespace tray_action {
+struct Open {
+    bool operator==(const Open&) const = default;
+};
+struct About {
+    bool operator==(const About&) const = default;
+};
+struct Quit {
+    bool operator==(const Quit&) const = default;
+};
+// A profile picked in the menu, by its index.
+struct Profile {
+    size_t _0 = 0;
+    bool operator==(const Profile&) const = default;
+};
+} // namespace tray_action
+
+struct TrayAction : std::variant<tray_action::Open, tray_action::About, tray_action::Quit, tray_action::Profile> {
+    using variant::variant;
+    bool operator==(const TrayAction&) const = default;
 };
 
 namespace level {
@@ -41,7 +63,7 @@ struct Level : std::variant<level::Offline, level::Battery> {
     bool operator==(const Level&) const = default;
 };
 
-// Battery glyph as `ICON_SIZE`² pixels `0xAARRGGBB`, row by row from the top.
+// The glyph as `ICON_SIZE`² pixels `0xAARRGGBB`, row by row from the top.
 std::vector<uint32_t> glyph(Level level);
 
 } // namespace tray

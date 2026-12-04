@@ -26,6 +26,12 @@
 //   `partial`, `stats-only`) are required; `pids` (each with an optional
 //   `receiver` / `cable`; none = only by vendor id), `family` (default:
 //   the brand's), `dpi`, `rates`, `stage_dpi`, `buttons` are optional.
+//   `layout` says where the buttons are, beside the two main ones and
+//   the wheel: a comma list of `left N` / `right N` (side buttons),
+//   `top N` (behind the wheel), `edge N` (at the edge of the left
+//   button), `grid N` (thumb grid), `tilt` (wheel), `thumbwheel`,
+//   `sniper` (thumb paddle), or `plain` for none of these; `hand` is
+//   `right` (default), `ambi`, `left` or `vertical`.
 // - family: `telink-m022`, `hidpp`, `razer`, `eternico`, `sinowealth`,
 //   `steelseries`, `oemhid`, `roccat`, `corsair`, `asus`, `none`.
 //
@@ -41,6 +47,7 @@
 //   rates = 125, 250, 500, 1000
 //   stage_dpi = 400, 800, 1600, 3200
 //   buttons = 8
+//   layout = left 2, top 2, sniper
 //
 // Ownership: the catalogue is built once and never freed (Rust
 // `&'static`); every `const Model*` / `const Brand&` / `string_view`
@@ -154,6 +161,55 @@ enum class Link {
     Cable,
 };
 
+// The hand a shell is made for.
+enum class Hand {
+    Right,
+    // Symmetric shape.
+    Ambi,
+    Left,
+    Vertical,
+};
+
+// Where a mouse has its buttons, beside the two main ones and the wheel:
+// what the drawing on the Buttons page is built from.
+//
+//        .--+--.
+//   edge/   |w|  \        w     wheel (`tilt`: it also tilts)
+//      |    |t|   |       t     `top` buttons behind the wheel
+//  left|----------|right  left  thumb buttons, or a `grid` of them,
+//      |          |             a `sniper` paddle, a `thumb_wheel`
+//       \________/
+struct Layout {
+    uint8_t left = 0;
+    uint8_t right = 0;
+    uint8_t top = 0;
+    // Buttons at the outer edge of the left main button (G502).
+    uint8_t edge = 0;
+    // Buttons of a thumb grid (Naga: 12).
+    uint8_t grid = 0;
+    bool tilt = false;
+    bool thumb_wheel = false;
+    bool sniper = false;
+    Hand hand = Hand::Right;
+
+    bool operator==(const Layout&) const = default;
+};
+
+// `impl Layout`.
+namespace layout {
+// A mouse with nothing beside the main buttons and the wheel.
+inline constexpr Layout PLAIN = {};
+// The usual mouse, drawn for a model without a layout: two thumb
+// buttons and a DPI button.
+inline constexpr Layout GENERIC = {.left = 2, .top = 1};
+} // namespace layout
+
+#ifndef NDEBUG
+// Debug builds: a layout as written in the data file, e.g.
+// "left 4, top 2, sniper" (to look at the drawing of any mouse).
+std::optional<Layout> parse_layout(std::string_view text);
+#endif
+
 // (Private `shared` lives in devices.cpp as a free function.)
 struct Model {
     // Stable id stored in the config: "<brand>/<model>", e.g.
@@ -176,8 +232,10 @@ struct Model {
     std::optional<drivers::DpiRange> dpi;
     // Report rates in Hz from the data file; empty = unknown.
     std::vector<uint32_t> rates;
-    // Physical buttons, for a future button remap page.
+    // Programmable buttons, as the manufacturer counts them.
     std::optional<uint8_t> buttons;
+    // Where the buttons are; none for an entry that is not one model.
+    std::optional<Layout> layout;
 
     // `impl PartialEq for Model`: same id.
     bool operator==(const Model& o) const {

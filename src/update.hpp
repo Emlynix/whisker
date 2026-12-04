@@ -34,12 +34,51 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
+namespace edition {
+struct Channel;
+}
+
 namespace update {
+
+// Whether a channel's signatures cover the day of the release. Where
+// the day decides what is offered they must: a manifest with a changed
+// day would otherwise pass a later release off as an earlier one.
+// Private in Rust; here because `Source` and `Release` hold it.
+enum class Dated {
+    Yes,
+    No,
+};
+
+// A release channel and who signs its files. The fields are private in
+// Rust (built only by `open` and `of`); public here so update.cpp's free
+// functions read them, as `Release::asset` is.
+struct Source {
+    // First field of the signed statement.
+    std::string_view product;
+    std::string_view manifest;
+    // Asked when the manifest is missing.
+    std::optional<std::string_view> github;
+    std::array<uint8_t, 64> key{};
+    // Last release day offered; `None` = all.
+    std::optional<std::string> until;
+    // The signed statement names the release day.
+    Dated dated = Dated::No;
+
+    bool operator==(const Source&) const = default;
+
+    // The open app's own channel.
+    static Source open();
+
+    // The channel of an attached edition.
+    static Source of(edition::Channel c);
+};
 
 // `major.minor.patch`; ordered.
 // (Private `parse` / `current` live in update.cpp as free functions.)
@@ -68,6 +107,10 @@ struct Release {
     // private in Rust: held by value there; shared and immutable here so
     // `Asset` stays out of the header. Never null in a built `Release`.
     std::shared_ptr<const Asset> asset;
+    // Whose statement signs the file (private in Rust).
+    std::string_view product;
+    std::array<uint8_t, 64> key{};
+    Dated dated = Dated::No;
 
     // Rust derive: compares the asset's contents, not the pointer.
     bool operator==(const Release& o) const;
@@ -105,8 +148,9 @@ enum class Fail {
     Replace,
 };
 
-// Asks the channels for the newest release (blocking; call off the UI thread).
-std::expected<Check, Fail> check();
+// Asks the channels of `src` for the newest release (blocking; call off
+// the UI thread).
+std::expected<Check, Fail> check(const Source& src);
 
 // Downloads the release file; only bytes matching its SHA-256 and signed
 // with the release key come back.

@@ -12,7 +12,7 @@ namespace i18n {
 
 namespace {
 
-constexpr size_t COUNT = static_cast<size_t>(T::FullNotes) + 1;
+constexpr size_t COUNT = static_cast<size_t>(T::AppPickEmpty) + 1;
 using Table = std::array<std::string_view, COUNT>;
 
 // ---- tables ----------------------------------------------------------------
