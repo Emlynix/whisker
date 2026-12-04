@@ -26,8 +26,8 @@ version="$(grep -m1 '\.version' "$root/build.zig.zon" | cut -d'"' -f2)"
 flags="-std=c++23 -fno-exceptions -fno-rtti -Wall -Wextra -Wno-c23-extensions -O0 -DWHISKER_TESTS -DWHISKER_VERSION=\"$version\" -I$root/src --embed-dir=$root"
 case "$(uname -s)" in
     Linux)
-        flags="$flags $(pkg-config --cflags gtk+-3.0)"
-        libs="$(pkg-config --libs gtk+-3.0)"
+        flags="$flags $(pkg-config --cflags gtk+-3.0 fontconfig)"
+        libs="$(pkg-config --libs gtk+-3.0 fontconfig)"
         exe="$dir/tests" ;;
     *)
         flags="$flags -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DUNICODE -D_UNICODE"

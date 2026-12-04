@@ -30,7 +30,7 @@ const WINDOWS_LIBS = [_][]const u8{
     "dbghelp", "imm32",
 };
 const LINUX_LIB_DIR = "/usr/lib/x86_64-linux-gnu";
-const LINUX_LIBS = [_][]const u8{"gtk+-3.0"};
+const LINUX_LIBS = [_][]const u8{ "gtk+-3.0", "fontconfig" };
 
 /// No exceptions, no RTTI (PORTING.md); `#embed` is the stand-in for
 /// Rust's include_str!, resolved from the build root.
