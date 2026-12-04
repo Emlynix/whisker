@@ -29,6 +29,10 @@ inline const theme::Theme& th() {
 // Rust `Page::title` (private to view.rs; the text mode names its pages).
 i18n::T title(Page page);
 
+// Rust `str::to_uppercase` for the scripts of our translations (page
+// titles, captions); shared by the graphical and the text mode.
+std::string to_upper(std::string_view s);
+
 // Custom title bar: logo, app name, mouse name, window buttons.
 inline constexpr float TITLE_H = 32.0f;
 // Status bar across the bottom of the window.

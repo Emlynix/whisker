@@ -165,36 +165,6 @@ std::string_view trim(std::string_view s) {
     return s.substr(0, end);
 }
 
-// Rust `str::to_uppercase` for the scripts of our translations: ASCII,
-// Latin-1 and Latin Extended-A; the others (CJK, Hangul) have no case.
-std::string to_upper(std::string_view s) {
-    std::string out;
-    for (size_t i = 0; i < s.size();) {
-        char32_t c = utf8::next(s, i);
-        if (c == 0xDF) {
-            // ß
-            out.append("SS");
-            continue;
-        }
-        if ((c >= U'a' && c <= U'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7)) {
-            c -= 0x20;
-        } else if (c == 0xFF) {
-            c = 0x178;
-        } else if (c == 0x17F) {
-            c = U'S';
-        } else if (c >= 0x100 && c <= 0x17E && c != 0x130 && c != 0x131 && c != 0x138 && c != 0x149) {
-            // Pairs: upper even, lower odd; 0x139..0x148 and 0x179..0x17E the other way round.
-            const bool odd_upper = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
-            const bool lower = odd_upper ? (c % 2 == 0) : (c % 2 == 1);
-            if (lower) {
-                c -= 1;
-            }
-        }
-        utf8::push(out, c);
-    }
-    return out;
-}
-
 // Rust `str::to_lowercase`, for the same scripts as `to_upper`.
 std::string to_lower(std::string_view s) {
     std::string out;
