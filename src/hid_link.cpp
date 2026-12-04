@@ -10,10 +10,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
 
+#include "log.hpp"
 #include "util.hpp"
 
 namespace hid_link {
@@ -141,7 +144,48 @@ static std::vector<Interface> mice() {
     return platform::hid::mice();
 }
 
+namespace {
+
+// A listing slower than this is logged even when nothing changed.
+constexpr std::chrono::milliseconds SLOW_LISTING{500};
+
+// Logs the mice when they changed since the last listing or the listing
+// was slow, e.g. `mice in 38 ms: 248A:5B2F "Lionel", 046D:B023 (bluetooth)`.
+// The app lists every few seconds; the log must not fill with repeats.
+void log_mice(std::span<const DeviceInfo> mice, std::chrono::milliseconds took) {
+    static std::mutex mutex;
+    static std::string last;
+
+    // A Bluetooth name is the owner's to choose ("Marek's mouse"): left out.
+    const auto name = [](const DeviceInfo& d) -> std::string {
+        if (d.bt_address) {
+            return "(bluetooth)";
+        }
+        return "\"" + log_::name(d.product) + "\"";
+    };
+    std::string list;
+    for (const DeviceInfo& d : mice) {
+        if (!list.empty()) {
+            list += ", ";
+        }
+        list += util::format("%04X:%04X ", d.vid, d.pid) + name(d);
+    }
+    if (list.empty()) {
+        list = "none";
+    }
+    std::lock_guard lock(mutex);
+    if (last == list && took < SLOW_LISTING) {
+        return;
+    }
+
+    log_::log("mice in %lld ms: %s", static_cast<long long>(took.count()), list.c_str());
+    last = std::move(list);
+}
+
+} // namespace
+
 std::vector<DeviceInfo> list_mice() {
+    const auto started = std::chrono::steady_clock::now();
     std::vector<DeviceInfo> out;
     for (const Interface& i : mice()) {
         if (std::ranges::any_of(out, [&](const DeviceInfo& d) { return d.vid == i.info.vid && d.pid == i.info.pid; })) {
@@ -149,6 +193,7 @@ std::vector<DeviceInfo> list_mice() {
         }
         out.push_back(identify(i));
     }
+    log_mice(out, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started));
     return out;
 }
 

@@ -16,6 +16,7 @@
 #include <tuple>
 #include <unordered_map>
 
+#include "edition.hpp"
 #include "platform/platform.hpp"
 #include "store.hpp"
 #include "util.hpp"
@@ -244,6 +245,23 @@ void Stats::save() const {
     state_->dirty = false;
 }
 
+// Last measured report rate, if recent; `None` before the statistics run.
+std::optional<uint32_t> measured_now() {
+    State* state = STATE.load();
+    if (state == nullptr) {
+        return std::nullopt;
+    }
+    std::lock_guard lock(state->mutex);
+    if (!state->rate) {
+        return std::nullopt;
+    }
+    const auto [hz, at] = *state->rate;
+    if (Clock::now() - at >= RATE_HOLD) {
+        return std::nullopt;
+    }
+    return hz;
+}
+
 uint64_t unix_now() {
     const auto since = std::chrono::system_clock::now().time_since_epoch();
     if (since.count() < 0) {
@@ -378,6 +396,15 @@ void on_input(const MouseInput& m) {
 
     const bool moved = m.dx != 0 || m.dy != 0;
     const auto dpi = static_cast<double>(s.dpi);
+
+    // The attached edition's live numbers: presses and sensor counts.
+    const edition::Presses presses{
+        .left = static_cast<uint64_t>(m.left),
+        .right = static_cast<uint64_t>(m.right),
+        .other = static_cast<uint64_t>(m.middle) + static_cast<uint64_t>(m.side),
+    };
+    const double travel = std::sqrt(std::pow(static_cast<double>(m.dx), 2) + std::pow(static_cast<double>(m.dy), 2));
+    edition::count(presses, util::to_int<uint64_t>(std::round(travel)));
 
     Counters& day = s.file.days[local_date(0)];
     day.left += static_cast<uint64_t>(m.left);

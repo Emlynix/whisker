@@ -6,6 +6,8 @@
 //          +-------Event (status)-----+
 #include "mouse.hpp"
 
+#include <cstdio>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -18,6 +20,7 @@
 #include "drivers/roccat.hpp"
 #include "drivers/sinowealth.hpp"
 #include "drivers/steelseries.hpp"
+#include "log.hpp"
 #include "platform/platform.hpp"
 
 namespace mouse {
@@ -31,7 +34,7 @@ using drivers::Reading;
 using drivers::asus::Asus;
 using drivers::corsair::Corsair;
 using drivers::eternico::Eternico;
-using drivers::hidpp::Hidpp;
+using Hidpp = drivers::hidpp::Hidpp<>;
 using drivers::oemhid::OemHid;
 using drivers::razer::Razer;
 using drivers::roccat::Roccat;
@@ -90,26 +93,46 @@ std::pair<Ident, Ability> describe(Driver& d) {
         d);
 }
 
+// Diagnostic lines for a bug report; read requests only.
+std::vector<std::string> details(Driver& d) {
+    if (auto* h = std::get_if<Hidpp>(&d)) {
+        return h->details();
+    }
+    return {};
+}
+
+// Who sets DPI and rate, where the mouse can tell; for the log.
+std::optional<std::string> mode_note(Driver& d) {
+    if (auto* h = std::get_if<Hidpp>(&d)) {
+        return h->onboard_note();
+    }
+    return std::nullopt;
+}
+
 std::optional<Reading> read(Driver& d) {
     return std::visit([](auto& x) { return x.read(); }, d);
 }
 
-void set_dpi(Driver& d, uint32_t dpi) {
-    std::visit(
+bool set_dpi(Driver& d, uint32_t dpi) {
+    return std::visit(
         [&](auto& x) {
             // Listen-only.
-            if constexpr (!std::is_same_v<std::decay_t<decltype(x)>, Eternico>) {
-                x.set_dpi(dpi);
+            if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Eternico>) {
+                return false;
+            } else {
+                return x.set_dpi(dpi);
             }
         },
         d);
 }
 
-void set_rate(Driver& d, uint32_t hz) {
-    std::visit(
+bool set_rate(Driver& d, uint32_t hz) {
+    return std::visit(
         [&](auto& x) {
-            if constexpr (!std::is_same_v<std::decay_t<decltype(x)>, Eternico>) {
-                x.set_rate(hz);
+            if constexpr (std::is_same_v<std::decay_t<decltype(x)>, Eternico>) {
+                return false;
+            } else {
+                return x.set_rate(hz);
             }
         },
         d);
@@ -182,6 +205,9 @@ struct Worker {
             on_event(event::Device{info});
             auto [ident, ability] = describe(d);
             on_event(event::Ident{std::move(ident), std::move(ability)});
+            if (const auto note = mode_note(d)) {
+                log_::log("mouse: %s", note->c_str());
+            }
             driver = std::move(d);
             misses = 0;
         }
@@ -237,24 +263,131 @@ std::vector<Probe> probe(const std::vector<Target>& targets, const Pick& pick) {
     std::vector<Probe> out;
     for (const Target& t : targets) {
         if (std::holds_alternative<target::Lionel>(t)) {
-            out.push_back(Probe{t, probe_lionel(pick)});
+            out.push_back(Probe{t, probe_lionel(pick), {}});
             continue;
         }
 
         auto opened = open_driver(t, pick);
         if (!opened) {
-            out.push_back(Probe{t, probed::Refused{}});
+            out.push_back(Probe{t, probed::Refused{}, {}});
             continue;
         }
         auto& [d, info] = *opened;
         auto [ident, ability] = describe(d);
+        std::vector<std::string> notes = details(d);
         auto reading = read(d);
-        out.push_back(Probe{t, probed::Driver{info, std::move(ident), std::move(ability), reading}});
+        out.push_back(Probe{t, probed::Driver{info, std::move(ident), std::move(ability), reading}, std::move(notes)});
     }
     return out;
 }
 
-void run(Target target, Pick pick, const std::shared_ptr<Rx>& rx, const OnEvent& on_event) {
+// Driver name for the log; a Bluetooth address stays out of it.
+std::string target_name(const Target& t) {
+    return std::visit(util::overloaded{
+                          [](const target::Lionel&) { return "Lionel"; },
+                          [](const target::Hidpp&) { return "Hidpp"; },
+                          [](const target::Razer&) { return "Razer"; },
+                          [](const target::Eternico&) { return "Eternico"; },
+                          [](const target::Sinowealth&) { return "Sinowealth"; },
+                          [](const target::SteelSeries&) { return "SteelSeries"; },
+                          [](const target::OemHid&) { return "OemHid"; },
+                          [](const target::Asus&) { return "Asus"; },
+                          [](const target::Corsair&) { return "Corsair"; },
+                          [](const target::Roccat&) { return "Roccat"; },
+                          [](const target::Bluetooth&) { return "Bluetooth"; },
+                          [](const target::Nothing&) { return "Nothing"; },
+                      },
+                      static_cast<const Target::variant&>(t));
+}
+
+// Where the mouse is, as the log tells it.
+const char* link_state(const Event& ev) {
+    return std::visit(util::overloaded{
+                          [](const event::Status&) -> const char* { return "online"; },
+                          [](const event::Basic&) -> const char* { return "online"; },
+                          [](const event::Offline&) -> const char* { return "asleep or off"; },
+                          [](const event::Absent&) -> const char* { return "not found"; },
+                          [](const auto&) -> const char* { return nullptr; },
+                      },
+                      static_cast<const Event::variant&>(ev));
+}
+
+// Rust `{:?}` of the values the log shows: `Some(800)`, `None`, `[125, 1000]`.
+template <class N>
+std::string debug(const std::optional<N>& v) {
+    return v ? "Some(" + std::to_string(*v) + ")" : "None";
+}
+
+std::string debug(std::span<const uint32_t> v) {
+    std::string out = "[";
+    for (size_t i = 0; i < v.size(); i++) {
+        out += (i == 0 ? "" : ", ") + std::to_string(v[i]);
+    }
+    return out + "]";
+}
+
+std::string debug(const std::optional<drivers::DpiRange>& r) {
+    if (!r) {
+        return "None";
+    }
+    if (const auto* s = std::get_if<drivers::dpi_range::Steps>(&*r)) {
+        return util::format("Some(Steps { min: %u, max: %u, step: %u })", s->min_, s->max_, s->step);
+    }
+    if (const auto* l = std::get_if<drivers::dpi_range::List>(&*r)) {
+        return "Some(List(" + debug(l->_0) + "))";
+    }
+    return "None";
+}
+
+// DPI, report rate and DPI stage as last read from the mouse.
+using Readback = std::tuple<std::optional<uint32_t>, std::optional<uint32_t>, std::optional<uint8_t>>;
+
+// What the log said last, so only changes are written.
+struct LogState {
+    std::string_view link;
+    std::optional<Readback> reading;
+};
+
+// Logs what the driver found: the device, its identity, and the link
+// state when it changes (not every poll). Never the serial number, nor
+// the OS's product string (over Bluetooth it is a name the owner chose);
+// the model name comes from the firmware.
+void log_event(const Event& ev, LogState& state) {
+    if (const auto* d = std::get_if<event::Device>(&ev)) {
+        log_::log("mouse: device %04X:%04X", d->_0.vid, d->_0.pid);
+    } else if (const auto* id = std::get_if<event::Ident>(&ev)) {
+        const Ident& i = id->_0;
+        const Ability& a = id->_1;
+        const std::string model = log_::name(i.name);
+        const std::string firmware = log_::name(i.firmware);
+        log_::log("mouse: \"%s\", firmware \"%s\", %s; dpi %s, rates %s, battery %s", model.c_str(), firmware.c_str(), i.protocol.c_str(),
+                  debug(a.dpi).c_str(), debug(a.rates).c_str(), a.battery ? "true" : "false");
+    }
+
+    // What the mouse says after a setting was sent: the proof it took it.
+    if (const auto* b = std::get_if<event::Basic>(&ev)) {
+        const Reading& r = b->_0;
+        const std::optional<Readback> now = Readback{r.dpi, r.rate_hz, r.stage};
+        if (std::exchange(state.reading, now) != now) {
+            log_::log("mouse: reads dpi %s, rate %s Hz, stage %s", debug(r.dpi).c_str(), debug(r.rate_hz).c_str(), debug(r.stage).c_str());
+        }
+    }
+    const char* now = link_state(ev);
+    if (now == nullptr) {
+        return;
+    }
+    if (std::exchange(state.link, now) != now) {
+        log_::log("mouse: %s", now);
+    }
+}
+
+void run(Target target, Pick pick, const std::shared_ptr<Rx>& rx, const OnEvent& on_event_) {
+    log_::log("mouse: driver %s", target_name(target).c_str());
+    LogState state;
+    const OnEvent on_event = [&](Event ev) {
+        log_event(ev, state);
+        on_event_(std::move(ev));
+    };
     Worker w{HidLink::new_(), 0, false, std::nullopt, std::move(target), std::move(pick), std::nullopt, 0};
     std::chrono::milliseconds period = POLL_VISIBLE;
 
@@ -302,6 +435,9 @@ void run(Target target, Pick pick, const std::shared_ptr<Rx>& rx, const OnEvent&
                            }
                        },
                        [&](command::Target& c) {
+                           log_::log("mouse: driver %s", target_name(c._0).c_str());
+                           state.link = "";
+                           state.reading.reset();
                            w.target = std::move(c._0);
                            w.pick = std::move(c._1);
                            w.driver.reset();
@@ -310,12 +446,14 @@ void run(Target target, Pick pick, const std::shared_ptr<Rx>& rx, const OnEvent&
                        },
                        [&](command::SetBasicDpi& c) {
                            if (w.driver) {
-                               set_dpi(*w.driver, c._0);
+                               const bool ok = set_dpi(*w.driver, c._0);
+                               log_::log("mouse: set dpi %u: %s", c._0, ok ? "accepted" : "refused");
                            }
                        },
                        [&](command::SetBasicRate& c) {
                            if (w.driver) {
-                               set_rate(*w.driver, c._0);
+                               const bool ok = set_rate(*w.driver, c._0);
+                               log_::log("mouse: set rate %u Hz: %s", c._0, ok ? "accepted" : "refused");
                            }
                        },
                        [&](command::Visible& c) { period = c._0 ? POLL_VISIBLE : POLL_HIDDEN; },
@@ -389,3 +527,20 @@ void MouseService::flush(std::chrono::milliseconds limit) const {
 }
 
 } // namespace mouse
+
+#ifdef WHISKER_TESTS
+#include <cstdio>
+
+#include "test.hpp"
+
+// Hardware probe of a connected Logitech mouse (read requests only):
+// `tests --ignored print_hidpp_probe`.
+TEST_IGNORED(print_hidpp_probe) {
+    for (const mouse::Probe& p : mouse::probe({mouse::target::Hidpp{}}, drivers::Pick{})) {
+        std::printf("%s\n", std::holds_alternative<mouse::probed::Refused>(p.got) ? "Refused" : "found");
+        for (const std::string& n : p.notes) {
+            std::printf("  %s\n", n.c_str());
+        }
+    }
+}
+#endif
