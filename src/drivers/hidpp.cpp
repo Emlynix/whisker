@@ -8,9 +8,11 @@
 #include "drivers/hidpp.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <string>
 
+#include "log.hpp"
 #include "util.hpp"
 
 namespace drivers::hidpp {
@@ -22,7 +24,9 @@ using hid_link::raw::Channel;
 constexpr uint8_t REPORT_SHORT = 0x10;
 constexpr uint8_t REPORT_LONG = 0x11;
 constexpr size_t PARAMS = 16;
-constexpr uint8_t SW_ID = 0x0A;
+// Software ids of our requests; 0 marks the device's own notifications.
+constexpr uint8_t SW_FIRST = 1;
+constexpr uint8_t SW_LAST = 15;
 constexpr uint8_t DIRECT = 0xFF;
 constexpr uint8_t ERROR_IDX = 0xFF;
 constexpr uint8_t HIDPP10_ERROR = 0x8F;
@@ -36,6 +40,10 @@ constexpr std::array<uint8_t, 3> POINTER_KINDS = {3, 4, 5};
 constexpr std::array<uint8_t, 7> DEVICE_SLOTS = {DIRECT, 1, 2, 3, 4, 5, 6};
 
 constexpr uint8_t ROOT = 0x00;
+// FeatureSet: getCount (fn 0), getFeatureID(index) (fn 1).
+constexpr uint16_t F_FEATURE_SET = 0x0001;
+// A device has a few dozen features; each silent one costs a timeout.
+constexpr uint8_t FEATURES_MAX = 64;
 constexpr uint16_t F_FW = 0x0003;
 constexpr uint16_t F_NAME = 0x0005;
 // x0003 getFwInfo: entity type in the low nibble; 0 = main application.
@@ -50,6 +58,12 @@ constexpr uint16_t F_BATTERY_VOLTAGE = 0x1001;
 constexpr uint16_t F_BATTERY_UNIFIED = 0x1004;
 constexpr uint16_t F_DPI = 0x2201;
 constexpr uint16_t F_RATE = 0x8060;
+// OnboardProfiles: getOnboardMode is fn 2.
+constexpr uint16_t F_ONBOARD = 0x8100;
+// getOnboardMode: the mouse runs its stored profile.
+constexpr uint8_t MODE_ONBOARD = 1;
+// getOnboardMode: software on the computer sets DPI and report rate.
+constexpr uint8_t MODE_HOST = 2;
 
 // What a paired device is, by DeviceName.getDeviceType.
 enum class Fit {
@@ -70,6 +84,23 @@ Fit fit(std::optional<uint8_t> kind) {
     return Fit::Other;
 }
 
+// A `getProtocolVersion` reply `[major, minor, echo]` of a HID++ 2.0
+// device to our own ping: the echo tells it from another program's.
+bool ping_ok(std::span<const uint8_t> p) {
+    return p.size() >= 3 && p[2] == PING_DATA && p[0] >= 2;
+}
+
+// What a device is, from its answer about its type: `None` = no clean
+// answer, `Some(None)` = it has no name feature.
+// A device that did not answer may be a keyboard: it is no fallback.
+std::optional<Fit> fit_of(std::optional<std::optional<uint8_t>> kind) {
+    return kind.transform(fit);
+}
+
+// The software id the next opened device starts after: ids go on across
+// reconnects, so a reply held since the last session matches nothing.
+std::atomic<uint8_t> LAST_SW{SW_LAST};
+
 // Rust `String::from_utf8_lossy(b).trim()`.
 std::string lossy_trim(std::span<const uint8_t> b) {
     const std::string_view raw(reinterpret_cast<const char*>(b.data()), b.size());
@@ -88,6 +119,29 @@ std::optional<uint8_t> first(const std::optional<std::vector<uint8_t>>& p) {
     return p->front();
 }
 
+// `features (index:id): 00:0000, 01:0001, 02:0003`.
+std::string features_text(std::span<const std::pair<uint8_t, uint16_t>> list) {
+    std::string items;
+    for (const auto& [index, id] : list) {
+        if (!items.empty()) {
+            items += ", ";
+        }
+        items += util::format("%02X:%04X", index, id);
+    }
+    return "features (index:id): " + items;
+}
+
+std::string onboard_text(uint8_t mode) {
+    switch (mode) {
+    case MODE_ONBOARD:
+        return "onboard mode: the mouse runs its stored profile; DPI and rate set from the computer may be ignored";
+    case MODE_HOST:
+        return "host mode: software on the computer sets DPI and rate";
+    default:
+        return util::format("onboard mode value %u", mode);
+    }
+}
+
 // "RQM 17.01 build 0019" from a getFwInfo reply of the main
 // application; `None` for a bootloader or hardware entity.
 std::optional<std::string> main_firmware(std::span<const uint8_t> p) {
@@ -100,29 +154,33 @@ std::optional<std::string> main_firmware(std::span<const uint8_t> p) {
 
 } // namespace
 
-std::array<uint8_t, LONG_LEN> request(uint8_t device, uint8_t feature, uint8_t func, std::span<const uint8_t> params) {
+uint8_t tag(uint8_t func, uint8_t sw) {
+    return static_cast<uint8_t>((func << 4) | (sw & 0x0F));
+}
+
+std::array<uint8_t, LONG_LEN> request(uint8_t device, uint8_t feature, uint8_t tag, std::span<const uint8_t> params) {
     std::array<uint8_t, LONG_LEN> f{};
     f[0] = REPORT_LONG;
     f[1] = device;
     f[2] = feature;
-    f[3] = static_cast<uint8_t>((func << 4) | SW_ID);
+    f[3] = tag;
     const size_t n = std::min(params.size(), PARAMS);
     std::copy_n(params.begin(), n, f.begin() + 4);
     return f;
 }
 
 std::optional<std::expected<std::vector<uint8_t>, uint8_t>> parse_reply(std::span<const uint8_t> r, uint8_t device, uint8_t feature,
-                                                                        uint8_t func) {
+                                                                        uint8_t tag) {
     using Reply = std::expected<std::vector<uint8_t>, uint8_t>;
     if (r.size() < 5 || !(r[0] == REPORT_LONG || r[0] == REPORT_SHORT) || r[1] != device) {
         return std::nullopt;
     }
-    const auto tag = static_cast<uint8_t>((func << 4) | SW_ID);
     if (r[2] == ERROR_IDX && r[3] == feature && r[4] == tag) {
         return Reply(std::unexpected(r.size() > 5 ? r[5] : uint8_t{0}));
     }
-    if (r[2] == HIDPP10_ERROR) {
-        return Reply(std::unexpected(r[4]));
+    // HID++ 1.0 error: `.. | 8F | feature | tag | code`.
+    if (r[2] == HIDPP10_ERROR && r[3] == feature && r[4] == tag) {
+        return Reply(std::unexpected(r.size() > 5 ? r[5] : uint8_t{0}));
     }
     if (r[2] == feature && r[3] == tag) {
         return Reply(std::vector<uint8_t>(r.begin() + 4, r.end()));
@@ -177,7 +235,10 @@ std::vector<uint32_t> parse_rates(uint8_t mask) {
     return hz;
 }
 
-std::optional<std::pair<Hidpp, hid_link::DeviceInfo>> Hidpp::open(const Pick& pick) {
+template <Wire W>
+std::optional<std::pair<Hidpp<W>, hid_link::DeviceInfo>> Hidpp<W>::open(const Pick& pick)
+    requires std::same_as<W, hid_link::raw::Channel>
+{
     std::optional<std::pair<Hidpp, hid_link::DeviceInfo>> fallback;
 
     for (const hid_link::Interface& iface : pick.interfaces(VID)) {
@@ -190,54 +251,124 @@ std::optional<std::pair<Hidpp, hid_link::DeviceInfo>> Hidpp::open(const Pick& pi
             if (!ch) {
                 break;
             }
-            Hidpp d(std::move(*ch), dev, {});
+            Hidpp d = Hidpp::on(std::move(*ch), dev);
             if (!d.ping()) {
                 continue;
             }
-            switch (fit(d.kind())) {
-            case Fit::Pointer:
+            const auto f = fit_of(d.kind());
+            if (f == Fit::Pointer) {
                 return std::pair{std::move(d), iface.info};
-            case Fit::Unknown:
-                if (!fallback) {
-                    fallback.emplace(std::move(d), iface.info);
-                }
-                break;
-            case Fit::Other:
-                break;
+            }
+            if (f == Fit::Unknown && !fallback) {
+                fallback.emplace(std::move(d), iface.info);
             }
         }
     }
     return fallback;
 }
 
-std::optional<uint8_t> Hidpp::kind() {
-    const auto f = feature(F_NAME);
-    if (!f) {
-        return std::nullopt;
-    }
-    return first(call(*f, 2, {}));
+template <Wire W>
+Hidpp<W> Hidpp<W>::on(W ch, uint8_t device) {
+    Hidpp d(std::move(ch), device);
+    d.sw_ = LAST_SW.load(std::memory_order_relaxed);
+    return d;
 }
 
-std::optional<std::vector<uint8_t>> Hidpp::call(uint8_t feature, uint8_t func, std::span<const uint8_t> params) const {
-    const auto req = request(device_, feature, func, params);
-    if (!ch_.write(req, TIMEOUT)) {
+template <Wire W>
+std::optional<std::optional<uint8_t>> Hidpp<W>::kind() {
+    const std::array<uint8_t, 2> be = {static_cast<uint8_t>(F_NAME >> 8), static_cast<uint8_t>(F_NAME)};
+    const auto index = first(call(ROOT, 0, be));
+    if (!index) {
         return std::nullopt;
     }
-    const uint8_t dev = device_;
-    auto reply = ch_.read_until(LONG_LEN, TIMEOUT, [&](std::span<const uint8_t> r) { return parse_reply(r, dev, feature, func); });
-    if (!reply || !reply->has_value()) {
+    if (*index == 0) {
+        return std::optional<uint8_t>{};
+    }
+    features_[F_NAME] = *index;
+    const auto k = first(call(*index, 2, {}));
+    if (!k) {
         return std::nullopt;
     }
-    return std::move(**reply);
+    return std::optional<uint8_t>(*k);
 }
 
-bool Hidpp::ping() const {
+template <Wire W>
+std::optional<std::vector<uint8_t>> Hidpp<W>::call(uint8_t feature, uint8_t func, std::span<const uint8_t> params) const {
+    return exchange(feature, func, params, Nudge::IfSilent);
+}
+
+template <Wire W>
+std::optional<std::vector<uint8_t>> Hidpp<W>::exchange(uint8_t feature, uint8_t func, std::span<const uint8_t> params, Nudge nudge) const {
+    const uint8_t t = next_tag(func);
+    if (!ch_.write(request(device_, feature, t, params), TIMEOUT)) {
+        return std::nullopt;
+    }
+    const bool nudged = late_ || nudge == Nudge::Always;
+    if (nudged) {
+        this->nudge();
+    }
+    if (auto r = reply(feature, t)) {
+        return r->has_value() ? std::optional(std::move(**r)) : std::nullopt;
+    }
+    if (nudged) {
+        return std::nullopt;
+    }
+
+    // Silent: the reply may be held back; one more request releases it.
+    this->nudge();
+    auto r = reply(feature, t);
+    if (!r) {
+        return std::nullopt;
+    }
+    late_ = true;
+    log_::log("hidpp: replies come one request late");
+    return r->has_value() ? std::optional(std::move(**r)) : std::nullopt;
+}
+
+template <Wire W>
+uint8_t Hidpp<W>::next_tag(uint8_t func) const {
+    const uint8_t sw = sw_ >= SW_LAST ? SW_FIRST : static_cast<uint8_t>(sw_ + 1);
+    sw_ = sw;
+    LAST_SW.store(sw, std::memory_order_relaxed);
+    return tag(func, sw);
+}
+
+template <Wire W>
+void Hidpp<W>::nudge() const {
+    const uint8_t t = next_tag(1);
     const std::array<uint8_t, 3> params = {0, 0, PING_DATA};
-    const auto major = first(call(ROOT, 1, params));
-    return major && *major >= 2;
+    ch_.write(request(device_, ROOT, t, params), TIMEOUT);
 }
 
-std::optional<uint8_t> Hidpp::feature(uint16_t id) {
+template <Wire W>
+std::optional<std::expected<std::vector<uint8_t>, uint8_t>> Hidpp<W>::reply(uint8_t feature, uint8_t tag) const {
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    while (true) {
+        const auto elapsed = Clock::now() - start;
+        if (elapsed > TIMEOUT) {
+            return std::nullopt;
+        }
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(TIMEOUT - elapsed);
+        const auto r = ch_.read(LONG_LEN, left);
+        if (!r) {
+            return std::nullopt;
+        }
+        if (auto v = parse_reply(*r, device_, feature, tag)) {
+            return v;
+        }
+    }
+}
+
+template <Wire W>
+bool Hidpp<W>::ping() const {
+    const std::array<uint8_t, 3> params = {0, 0, PING_DATA};
+    const auto p = exchange(ROOT, 1, params, Nudge::Always);
+    return p && ping_ok(*p);
+}
+
+template <Wire W>
+std::optional<uint8_t> Hidpp<W>::feature(uint16_t id) {
     if (const auto it = features_.find(id); it != features_.end()) {
         return util::filter(std::optional<uint8_t>(it->second), [](uint8_t i) { return i != 0; });
     }
@@ -250,7 +381,8 @@ std::optional<uint8_t> Hidpp::feature(uint16_t id) {
     return util::filter(idx, [](uint8_t i) { return i != 0; });
 }
 
-Ident Hidpp::ident() {
+template <Wire W>
+Ident Hidpp<W>::ident() {
     Ident id;
     id.protocol = "Logitech HID++ 2.0";
 
@@ -301,7 +433,55 @@ Ident Hidpp::ident() {
     return id;
 }
 
-Ability Hidpp::ability() {
+template <Wire W>
+std::optional<std::string> Hidpp<W>::onboard_note() {
+    const auto f = feature(F_ONBOARD);
+    if (!f) {
+        return std::nullopt;
+    }
+    const auto mode = first(call(*f, 2, {}));
+    if (!mode) {
+        return std::nullopt;
+    }
+    return onboard_text(*mode);
+}
+
+template <Wire W>
+std::vector<std::string> Hidpp<W>::details() {
+    std::vector<std::string> out;
+    const auto features = feature_table();
+    if (!features.empty()) {
+        out.push_back(features_text(features));
+    }
+    if (auto note = onboard_note()) {
+        out.push_back(std::move(*note));
+    }
+    return out;
+}
+
+template <Wire W>
+std::vector<std::pair<uint8_t, uint16_t>> Hidpp<W>::feature_table() {
+    const auto f = feature(F_FEATURE_SET);
+    if (!f) {
+        return {};
+    }
+    const uint8_t count = std::min<uint8_t>(first(call(*f, 0, {})).value_or(0), FEATURES_MAX);
+
+    std::vector<std::pair<uint8_t, uint16_t>> out = {{ROOT, 0}};
+    for (uint32_t index = 1; index <= count; index++) {
+        // A device that stops answering is not asked for the rest.
+        const std::array<uint8_t, 1> at = {static_cast<uint8_t>(index)};
+        const auto p = call(*f, 1, at);
+        if (!p || p->size() < 2) {
+            break;
+        }
+        out.emplace_back(static_cast<uint8_t>(index), static_cast<uint16_t>(((*p)[0] << 8) | (*p)[1]));
+    }
+    return out;
+}
+
+template <Wire W>
+Ability Hidpp<W>::ability() {
     Ability a;
     if (const auto f = feature(F_DPI)) {
         const std::array<uint8_t, 1> sensor = {0};
@@ -319,7 +499,8 @@ Ability Hidpp::ability() {
     return a;
 }
 
-std::optional<Reading> Hidpp::read() {
+template <Wire W>
+std::optional<Reading> Hidpp<W>::read() {
     if (!ping()) {
         return std::nullopt;
     }
@@ -370,7 +551,8 @@ std::optional<Reading> Hidpp::read() {
     return r;
 }
 
-bool Hidpp::set_dpi(uint32_t dpi) {
+template <Wire W>
+bool Hidpp<W>::set_dpi(uint32_t dpi) {
     const auto f = feature(F_DPI);
     if (!f) {
         return false;
@@ -380,7 +562,8 @@ bool Hidpp::set_dpi(uint32_t dpi) {
     return call(*f, 3, params).has_value();
 }
 
-bool Hidpp::set_rate(uint32_t hz) {
+template <Wire W>
+bool Hidpp<W>::set_rate(uint32_t hz) {
     const auto f = feature(F_RATE);
     if (!f) {
         return false;
@@ -390,10 +573,38 @@ bool Hidpp::set_rate(uint32_t hz) {
     return call(*f, 2, params).has_value();
 }
 
+// `impl Wire for Channel`: Channel is a Wire as it is.
+template class Hidpp<Channel>;
 } // namespace drivers::hidpp
 
 #ifdef WHISKER_TESTS
+#include <deque>
+
 #include "test.hpp"
+
+namespace drivers::hidpp {
+
+// Opens the private calls of `Hidpp` to the tests (Rust: same module).
+struct HidppTest {
+    template <Wire W>
+    static Hidpp<W> on(W ch, uint8_t device) {
+        return Hidpp<W>::on(std::move(ch), device);
+    }
+    template <Wire W>
+    static bool ping(const Hidpp<W>& d) {
+        return d.ping();
+    }
+    template <Wire W>
+    static std::optional<uint8_t> feature(Hidpp<W>& d, uint16_t id) {
+        return d.feature(id);
+    }
+    template <Wire W>
+    static const W& ch(const Hidpp<W>& d) {
+        return d.ch_;
+    }
+};
+
+} // namespace drivers::hidpp
 
 namespace {
 
@@ -415,9 +626,18 @@ TEST(firmware_is_the_main_application) {
     CHECK(main_firmware(std::span(app).first(4)) == std::nullopt);
 }
 
+TEST(details_name_features_and_who_is_in_charge) {
+    const std::array<std::pair<uint8_t, uint16_t>, 3> list = {{{0, 0x0000}, {1, 0x0001}, {0x0B, 0x8100}}};
+    CHECK_EQ(features_text(list), "features (index:id): 00:0000, 01:0001, 0B:8100");
+    // Issue #2: a G502 X in onboard mode ignores the rate we set.
+    CHECK(onboard_text(MODE_ONBOARD).starts_with("onboard mode"));
+    CHECK(onboard_text(MODE_HOST).starts_with("host mode"));
+    CHECK_EQ(onboard_text(7), "onboard mode value 7");
+}
+
 TEST(request_layout) {
     const std::array<uint8_t, 3> params = {0, 0x06, 0x40};
-    const auto f = request(1, 0x05, 3, params);
+    const auto f = request(1, 0x05, tag(3, 0x0A), params);
     CHECK((vec(std::span(f).first(7)) == std::vector<uint8_t>{0x11, 0x01, 0x05, 0x3A, 0x00, 0x06, 0x40}));
 }
 
@@ -425,16 +645,141 @@ TEST(reply_ok_error_and_noise) {
     std::array<uint8_t, 20> ok{};
     const std::array<uint8_t, 6> head = {0x11, 0x01, 0x05, 0x2A, 0x00, 0x03};
     std::ranges::copy(head, ok.begin());
-    const auto got = util::must(parse_reply(ok, 1, 5, 2));
+    const auto got = util::must(parse_reply(ok, 1, 5, 0x2A));
     CHECK(got.has_value());
     CHECK((got.has_value() && vec(std::span(*got).first(2)) == std::vector<uint8_t>{0x00, 0x03}));
 
     const std::array<uint8_t, 8> err = {0x11, 0x01, 0xFF, 0x05, 0x2A, 0x08, 0, 0};
-    const auto e = parse_reply(err, 1, 5, 2);
+    const auto e = parse_reply(err, 1, 5, 0x2A);
     CHECK((e.has_value() && !e->has_value() && e->error() == 0x08));
 
     const std::array<uint8_t, 6> other = {0x11, 0x01, 0x07, 0x00, 0, 0};
-    CHECK(parse_reply(other, 1, 5, 2) == std::nullopt);
+    CHECK(parse_reply(other, 1, 5, 0x2A) == std::nullopt);
+}
+
+TEST(an_old_style_error_answers_only_its_own_request) {
+    // HID++ 1.0 error: 10 | device | 8F | feature | tag | code.
+    const std::array<uint8_t, 7> err = {0x10, 0x01, 0x8F, 0x05, 0x2A, 0x02, 0x00};
+    const auto e = parse_reply(err, 1, 5, 0x2A);
+    CHECK((e.has_value() && !e->has_value() && e->error() == 0x02));
+    CHECK(parse_reply(err, 1, 5, 0x2B) == std::nullopt);
+    CHECK(parse_reply(err, 1, 6, 0x2A) == std::nullopt);
+}
+
+TEST(a_ping_needs_its_own_echo) {
+    CHECK(ping_ok(std::array<uint8_t, 3>{4, 5, PING_DATA}));
+    // Another program's ping, or a HID++ 1.0 device.
+    CHECK(!ping_ok(std::array<uint8_t, 3>{4, 5, 0x11}));
+    CHECK(!ping_ok(std::array<uint8_t, 3>{1, 0, PING_DATA}));
+    CHECK(!ping_ok(std::array<uint8_t, 1>{4}));
+}
+
+TEST(a_silent_device_is_no_fallback) {
+    constexpr uint8_t MOUSE = 3;
+    // The name feature answered: its type decides.
+    CHECK(fit_of(std::optional<uint8_t>(MOUSE)) == std::optional(Fit::Pointer));
+    // The device says it has no name feature: usable as a fallback.
+    CHECK(fit_of(std::optional<uint8_t>{}) == std::optional(Fit::Unknown));
+    // No clean answer: it may be a keyboard; never opened.
+    CHECK(fit_of(std::nullopt) == std::nullopt);
+}
+
+namespace {
+
+// A paired M705 as the receiver relays it. `Late`: each reply leaves
+// only when the next request arrives (seen on a Unifying receiver).
+struct FakeMouse {
+    bool late = false;
+    // Rust `RefCell` / `Cell`: changed through `&self`.
+    mutable std::optional<std::vector<uint8_t>> held;
+    mutable std::deque<std::vector<uint8_t>> ready;
+    mutable size_t writes = 0;
+
+    static FakeMouse new_(bool late);
+    static std::vector<uint8_t> answer(std::span<const uint8_t> req);
+    bool write(std::span<const uint8_t> req, std::chrono::milliseconds) const;
+    std::optional<std::vector<uint8_t>> read(size_t, std::chrono::milliseconds) const;
+};
+
+constexpr std::array<std::pair<uint16_t, uint8_t>, 3> FAKE_FEATURES = {{{F_FW, 2}, {F_NAME, 3}, {F_BATTERY_LEVEL, 6}}};
+constexpr uint8_t FAKE_BATTERY = 70;
+
+FakeMouse FakeMouse::new_(bool late) {
+    FakeMouse m;
+    m.late = late;
+    // A late device still holds the reply to somebody's last request.
+    if (late) {
+        m.held = std::vector<uint8_t>{REPORT_LONG, 1, ROOT, tag(0, 0x0A), 0};
+    }
+    return m;
+}
+
+std::vector<uint8_t> FakeMouse::answer(std::span<const uint8_t> req) {
+    std::vector<uint8_t> r(req.begin(), req.end());
+    const uint8_t func = req[3] >> 4;
+    if (req[2] == ROOT && func == 0) {
+        const auto id = static_cast<uint16_t>((req[4] << 8) | req[5]);
+        const auto it = std::ranges::find_if(FAKE_FEATURES, [&](const auto& f) { return f.first == id; });
+        r[4] = it == FAKE_FEATURES.end() ? 0 : it->second;
+    } else if (req[2] == ROOT) {
+        r[4] = 4;
+        r[5] = 5;
+        r[6] = req[6];
+    } else {
+        r[4] = FAKE_BATTERY;
+        r[5] = 0;
+        r[6] = 0;
+    }
+    return r;
+}
+
+bool FakeMouse::write(std::span<const uint8_t> req, std::chrono::milliseconds) const {
+    writes += 1;
+    if (req[1] != 1) {
+        return true;
+    }
+    auto reply = answer(req);
+    if (!late) {
+        ready.push_back(std::move(reply));
+        return true;
+    }
+    if (held) {
+        ready.push_back(std::move(*held));
+    }
+    held = std::move(reply);
+    return true;
+}
+
+std::optional<std::vector<uint8_t>> FakeMouse::read(size_t, std::chrono::milliseconds) const {
+    if (ready.empty()) {
+        return std::nullopt;
+    }
+    auto r = std::move(ready.front());
+    ready.pop_front();
+    return r;
+}
+
+static_assert(Wire<FakeMouse>);
+
+} // namespace
+
+TEST(late_replies_are_not_taken_for_the_next_request) {
+    for (bool late : {false, true}) {
+        auto d = HidppTest::on(FakeMouse::new_(late), 1);
+        CHECK(HidppTest::ping(d));
+        CHECK(HidppTest::feature(d, F_NAME) == std::optional<uint8_t>(3));
+        CHECK(HidppTest::feature(d, F_FW) == std::optional<uint8_t>(2));
+        CHECK(HidppTest::feature(d, F_BATTERY_UNIFIED) == std::nullopt);
+        const auto r = d.read();
+        CHECK((r && r->battery == std::optional<uint8_t>(FAKE_BATTERY)));
+    }
+}
+
+TEST(a_prompt_mouse_gets_one_request_per_call) {
+    auto d = HidppTest::on(FakeMouse::new_(false), 1);
+    const size_t before = HidppTest::ch(d).writes;
+    CHECK(HidppTest::feature(d, F_NAME) == std::optional<uint8_t>(3));
+    CHECK_EQ(HidppTest::ch(d).writes, before + 1);
 }
 
 TEST(dpi_list_range_and_discrete) {
