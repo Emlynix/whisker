@@ -62,8 +62,8 @@ namespace ev = protocol::ev;
 
 namespace {
 
-constexpr float ROW = 50.0f;
-constexpr float PAD = 20.0f;
+[[maybe_unused]] constexpr float ROW = 50.0f;
+[[maybe_unused]] constexpr float PAD = 20.0f;
 
 constexpr std::array<std::pair<Tab, T>, 7> TABS = {{
     {Tab::Mouse, T::TabMouse},
@@ -329,25 +329,55 @@ std::string mouse_chip_label(T t, Action a) {
 
 // ---- buttons page ----------------------------------------------------------
 
-// "① Left button / Left click  • ›": marker, name, action; a dot marks
-// an action changed from the default.
+// The box of the 3D mouse on the Buttons page.
+constexpr float ART_W = mesh::WIDTH;
+// A button row: where the name starts, the select box, and the gap
+// between them (it holds the "changed" dot).
+constexpr float NAME_X = PANEL_PAD + 32.0f;
+constexpr float SELECT_W = 150.0f;
+constexpr float NAME_GAP = 16.0f;
+// Height of a line of a name too long for one.
+constexpr float NAME_LINE = 16.0f;
+
+// Room for the button's name in a row `row_w` wide.
+float name_w(float row_w) {
+    return row_w - NAME_X - NAME_GAP - SELECT_W - PANEL_PAD;
+}
+
+// "[1] Left button            [Left click v]": number badge, name, and
+// the action in a select box; an accent square marks an action changed
+// from the default.
 void button_row(Frame& f, Rect r, size_t i, Action a, bool lit) {
+    constexpr float SELECT_H = 28.0f;
+    constexpr float CHANGED = 3.5f;
     const bool hot = f.button(act::EditButton{i}, r);
     if (hot || lit) {
-        f.g.fill(r, R_CTRL, th().hover);
+        f.g.fill(r, 0.0f, th().sel);
     }
-    art::marker(f, r.x + 20.0f, r.y + r.h / 2.0f, i, lit);
+    if (i > 0) {
+        f.g.fill(Rect::new_(r.x, r.y, r.w, 1.0f), 0.0f, th().line);
+    }
+    const float cy = r.y + r.h / 2.0f;
+    art::marker(f, r.x + PANEL_PAD + 10.0f, cy, i, lit);
 
-    const float text_w = r.w - 40.0f - 44.0f;
-    const Rect name = Rect::new_(r.x + 40.0f, r.y + 6.0f, text_w, 20.0f);
-    f.g.text(button_name(i), name, Size::Body, Weight::Semibold, Align::Left, th().text);
-    const Rect label = Rect::new_(r.x + 40.0f, r.y + 26.0f, text_w, 18.0f);
-    f.g.text(action_label(a), label, Size::Caption, Weight::Normal, Align::Left, th().muted);
-
+    const float name_x = r.x + NAME_X;
+    const Rect select = Rect::new_(r.x + r.w - PANEL_PAD - SELECT_W, cy - SELECT_H / 2.0f, SELECT_W, SELECT_H);
+    // A long name (some languages) takes two lines instead of an ellipsis.
+    const auto [first, second] = name_lines(button_name(i), name_w(r.w), Size::Body);
+    const Rect name = second ? Rect::new_(name_x, cy - NAME_LINE, name_w(r.w), NAME_LINE) : Rect::new_(name_x, r.y, name_w(r.w), r.h);
+    f.g.text(first, name, Size::Body, Weight::Semibold, Align::Left, th().text);
+    if (second) {
+        f.g.text(*second, Rect::new_(name_x, cy, name.w, NAME_LINE), Size::Body, Weight::Semibold, Align::Left, th().text);
+    }
     if (a != DEFAULT_ACTIONS[i]) {
-        f.g.circle(r.x + r.w - 34.0f, r.y + r.h / 2.0f, 3.5f, th().accent);
+        dot(f.g, select.x - 12.0f, cy, CHANGED, th().acc_fill);
     }
-    glyph(f.g, Glyph::ChevronRight, r.x + r.w - 16.0f, r.y + r.h / 2.0f, th().subtle);
+
+    f.g.fill(select, 0.0f, th().input);
+    f.g.stroke(select, 0.0f, 1.0f, hot || lit ? th().acc : th().line2);
+    const Rect label = Rect::new_(select.x + 10.0f, select.y, select.w - 40.0f, select.h);
+    f.g.text(action_label(a), label, Size::Body, Weight::Normal, Align::Left, th().text);
+    glyph(f.g, Glyph::ChevronDown, select.x + select.w - 15.0f, cy, th().muted);
 }
 
 // The button an act edits, if it is `EditButton`.
@@ -406,9 +436,8 @@ std::vector<std::string_view> users_of(const View& v, size_t index) {
 } // namespace
 
 void buttons_page(Frame& f, const View& v) {
-    constexpr float ART_W = 190.0f;
-    constexpr float ART_PAD = 16.0f;
-    const float h = ROW * static_cast<float>(v.buttons.size()) + 12.0f;
+    constexpr float BTN_ROW = 41.0f;
+    const float h = BTN_ROW * static_cast<float>(v.buttons.size());
 
     // The button under the pointer or the keyboard focus, lit on both sides.
     std::optional<size_t> lit = edited(f.hot);
@@ -416,22 +445,27 @@ void buttons_page(Frame& f, const View& v) {
         lit = edited(v.focus->act);
     }
 
-    const Rect art_card = Rect::new_(X0, BODY, ART_W, h);
-    f.card(art_card);
-    const Rect art_r = art_card.inset(ART_PAD);
-
-    const Rect card = Rect::new_(X0 + ART_W + GAP, BODY, CW - ART_W - GAP, h);
-    f.card(card);
+    const Rect panel = Rect::new_(X0, BODY, CW, h);
+    f.card(panel);
+    f.g.fill(Rect::new_(panel.x + ART_W, panel.y, 1.0f, h), 0.0f, th().line);
+    const float rows_x = panel.x + ART_W + 1.0f;
     for (size_t i = 0; i < v.buttons.size(); i++) {
-        const Rect r = Rect::new_(card.x + 6.0f, card.y + 6.0f + static_cast<float>(i) * ROW, card.w - 12.0f, ROW);
+        const Rect r = Rect::new_(rows_x, panel.y + static_cast<float>(i) * BTN_ROW, panel.w - ART_W - 1.0f, BTN_ROW);
         button_row(f, r, i, v.buttons[i], lit == i);
     }
-    // Drawn after the rows: Tab visits the list first.
-    art::mouse(f, art_r, art::marks::Buttons{lit});
+    // Drawn after the rows: Tab visits the list first. The mesh is built
+    // once per mouse; a frame only picks its colors.
+    thread_local std::optional<std::pair<devices::Layout, mesh::Mesh>> MESH;
+    const float mx = panel.x + (ART_W - mesh::WIDTH) / 2.0f;
+    const float my = panel.y + (h - mesh::HEIGHT) / 2.0f;
+    if (!MESH || MESH->first != v.layout) {
+        MESH.emplace(v.layout, mesh::build(v.layout));
+    }
+    mesh::draw(f, MESH->second, mx, my, lit);
 
-    const float y = card.y + card.h + GAP;
+    const float y = panel.y + panel.h + PANEL_GAP;
     // Nothing to reset while the layout is the default one.
-    const Rect reset = Rect::new_(X0, y, 200.0f, 36.0f);
+    const Rect reset = Rect::new_(X0, y, 200.0f, 28.0f);
     if (v.buttons == DEFAULT_ACTIONS) {
         f.dead_button(reset, tr(T::ResetAll));
     } else {
@@ -447,70 +481,88 @@ void buttons_page(Frame& f, const View& v) {
 
 void macros_page(Frame& f, const View& v) {
     constexpr float LIST_W = 170.0f;
-    for (size_t i = 0; i < MACRO_COUNT; i++) {
-        const Rect r = Rect::new_(X0, BODY + static_cast<float>(i) * 52.0f, LIST_W, 44.0f);
-        const std::string steps = steps_label(v.macros[i], tr(T::MacroEmptyHint));
-        f.choice(act::MacroSel{i}, r, macro_name(i), steps, v.macro_sel == i);
-    }
-
-    const Rect card = Rect::new_(X0 + LIST_W + GAP, BODY, CW - LIST_W - GAP, PAGE_H - BODY - 4.0f);
-    f.card(card);
-    const float x = card.x + PAD;
-    const float w = card.w - 2.0f * PAD;
+    constexpr float LIST_ROW = 44.0f;
     const size_t sel = v.macro_sel;
 
-    // Title with "Assign to button…" on the right.
-    constexpr float ASSIGN_W = 180.0f;
-    const std::string title = macro_name(sel);
-    f.g.text(title, Rect::new_(x, card.y + 14.0f, w - ASSIGN_W, 26.0f), Size::Subtitle, Weight::Bold, Align::Left, th().text);
-    const Rect assign = Rect::new_(x + w - ASSIGN_W, card.y + 12.0f, ASSIGN_W, 32.0f);
-    if (v.macros[sel].empty()) {
-        f.dead_button(assign, tr(T::AssignMacro));
-    } else {
-        f.push_button(act::AssignMacro{}, assign, tr(T::AssignMacro), false);
+    // The list: one row per macro, the selected one tinted with a bar.
+    const Rect list = Rect::new_(X0, BODY, LIST_W, LIST_ROW * static_cast<float>(MACRO_COUNT));
+    f.card(list);
+    for (size_t i = 0; i < MACRO_COUNT; i++) {
+        const Rect r = Rect::new_(list.x, list.y + static_cast<float>(i) * LIST_ROW, LIST_W, LIST_ROW);
+        const bool hot = f.button(act::MacroSel{i}, r);
+        if (i == sel) {
+            f.g.fill(Rect::new_(r.x + 1.0f, r.y + 1.0f, r.w - 2.0f, r.h - 1.0f), 0.0f, th().acc_soft);
+            f.g.fill(Rect::new_(r.x, r.y, 2.0f, r.h), 0.0f, th().acc_fill);
+        } else if (hot) {
+            f.g.fill(Rect::new_(r.x + 1.0f, r.y + 1.0f, r.w - 2.0f, r.h - 1.0f), 0.0f, th().sel);
+        }
+        if (i > 0) {
+            f.g.fill(Rect::new_(r.x + 1.0f, r.y, r.w - 2.0f, 1.0f), 0.0f, th().line);
+        }
+        const Weight weight = i == sel ? Weight::Semibold : Weight::Normal;
+        const std::string name = macro_name(i);
+        f.g.text(name, Rect::new_(r.x + PANEL_PAD, r.y + 5.0f, r.w - 2.0f * PANEL_PAD, 18.0f), Size::Body, weight, Align::Left, th().text);
+        const std::string steps = steps_label(v.macros[i], tr(T::MacroEmptyHint));
+        f.g.text(steps, Rect::new_(r.x + PANEL_PAD, r.y + 23.0f, r.w - 2.0f * PANEL_PAD, 16.0f), Size::Caption, Weight::Normal, Align::Left, th().muted);
     }
+
+    // The editor panel: its header names the macro and assigns it.
+    const Rect panel = Rect::new_(X0 + LIST_W + PANEL_GAP, BODY, CW - LIST_W - PANEL_GAP, PAGE_H - BODY - 12.0f);
+    const Rect body = f.panel(panel, macro_name(sel));
+    const float x = body.x + PANEL_PAD;
+    const float w = body.w - 2.0f * PANEL_PAD;
+
+    const std::string_view assign_label = tr(T::AssignMacro);
+    const float assign_w = text_w(assign_label, Size::Body) + 28.0f;
+    const Rect assign = Rect::new_(panel.x + panel.w - PANEL_PAD - assign_w, panel.y + 4.0f, assign_w, 28.0f);
+    if (v.macros[sel].empty()) {
+        f.dead_button(assign, assign_label);
+    } else {
+        f.push_button(act::AssignMacro{}, assign, assign_label, false);
+    }
+
     const std::vector<std::string_view> users = users_of(v, sel);
     const std::string used = users.empty() ? std::string(tr(T::MacroUnused)) : fill(tr(T::MacroUsedBy), {join(users, ", ")});
-    f.g.text(used, Rect::new_(x, card.y + 40.0f, w, 18.0f), Size::Caption, Weight::Normal, Align::Left, th().muted);
+    f.g.text(used, Rect::new_(x, body.y + PANEL_PAD, w, 18.0f), Size::Caption, Weight::Normal, Align::Left, th().muted);
 
-    float y = card.y + 68.0f;
+    float y = body.y + PANEL_PAD + 26.0f;
     const std::string_view rec = v.recording ? tr(T::StopRec) : tr(T::Record);
-    f.push_button(act::MacroRecord{}, Rect::new_(x, y, 130.0f, 36.0f), rec, true);
-    const Rect clear = Rect::new_(x + 140.0f, y, 110.0f, 36.0f);
+    f.push_button(act::MacroRecord{}, Rect::new_(x, y, 130.0f, 28.0f), rec, true);
+    const Rect clear = Rect::new_(x + 140.0f, y, 110.0f, 28.0f);
     if (v.macros[sel].empty()) {
         f.dead_button(clear, tr(T::Clear));
     } else {
         f.push_button(act::MacroClear{}, clear, tr(T::Clear), false);
     }
-    if (v.recording) {
-        f.g.circle(x + 122.0f, y + 8.0f, 4.0f, Color{th().bad._0, v.pulse});
-    }
 
-    y = y + 52.0f;
+    // Delay between steps: as recorded, or one fixed value.
+    y = y + 28.0f + 14.0f;
     f.caption_in(tr(T::DelayCaption), x, y, w);
-    for (size_t i = 0; i < DELAY_CHOICES.size(); i++) {
-        const DelayMode& d = DELAY_CHOICES[i];
+    std::vector<Segment> items;
+    for (const DelayMode& d : DELAY_CHOICES) {
         const auto* fixed = std::get_if<delay_mode::Fixed>(&d);
-        const std::string label =
-            fixed == nullptr ? std::string(tr(T::DelayRecorded)) : util::format("%u ms", static_cast<unsigned>(fixed->ms));
-        const float cw = i == 0 ? 140.0f : 58.0f;
-        const float cx = x + (i == 0 ? 0.0f : 148.0f + static_cast<float>(i - 1) * 64.0f);
-        f.choice(act::MacroDelay{d}, Rect::new_(cx, y + 22.0f, cw, 32.0f), label, "", v.delay_mode == d);
+        if (fixed == nullptr) {
+            items.push_back(Segment::named(act::MacroDelay{d}, std::string(tr(T::DelayRecorded)), v.delay_mode == d));
+            continue;
+        }
+        items.push_back(Segment::new_(act::MacroDelay{d}, util::format("%u ms", static_cast<unsigned>(fixed->ms)), v.delay_mode == d));
     }
+    f.segments(Rect::new_(x, y + 20.0f, w, SEGMENT_H), items);
 
     // Recorded steps as a wrapped line of tokens.
-    const Rect area = Rect::new_(x, y + 70.0f, w, card.y + card.h - (y + 70.0f) - PAD);
-    f.g.fill(area, R_CTRL, th().bg);
+    const float top = y + 20.0f + SEGMENT_H + 14.0f;
+    const Rect area = Rect::new_(x, top, w, panel.y + panel.h - top - PANEL_PAD);
+    f.g.fill(area, 0.0f, th().input);
+    f.g.stroke(area, 0.0f, 1.0f, v.recording ? th().acc : th().line2);
     const std::vector<MacroEvent>& events = v.macros[sel];
     Rect inner = area.inset(12.0f);
 
-    // Recording: accent border and "● Recording… N steps" with a pulsing dot.
+    // Recording: accent border and "■ Recording… N steps" with a pulsing mark.
     if (v.recording) {
-        f.g.stroke(area, R_CTRL, 2.0f, th().accent);
-        f.g.circle(inner.x + 5.0f, inner.y + 9.0f, 5.0f, Color{th().bad._0, v.pulse});
+        dot(f.g, inner.x + 4.0f, inner.y + 9.0f, 4.0f, Color{th().bad._0, v.pulse});
         const std::string head = fill(tr(T::RecordingSteps), {std::to_string(events.size())});
         const Rect r = Rect::new_(inner.x + 16.0f, inner.y, inner.w - 16.0f, 18.0f);
-        f.g.text(head, r, Size::Body, Weight::Semibold, Align::Left, th().accent);
+        f.g.text(head, r, Size::Body, Weight::Semibold, Align::Left, th().acc);
         inner = Rect::new_(inner.x, inner.y + 26.0f, inner.w, inner.h - 26.0f);
     }
 
@@ -526,7 +578,7 @@ void macros_page(Frame& f, const View& v) {
     } else {
         text = tr(T::MacroEmpty);
     }
-    const Color color = events.empty() ? th().subtle : th().text;
+    const Color color = events.empty() ? th().muted : th().text;
     // Room for a three-line warning below (long translations).
     constexpr float WARN_H = 48.0f;
     f.g.text(text, Rect::new_(inner.x, inner.y, inner.w, inner.h - WARN_H - 2.0f), Size::Body, Weight::Normal, Align::Wrap, color);
@@ -577,7 +629,7 @@ void category(Frame& f, Act act, Rect r, std::string_view label, Mark mark) {
         f.g.fill(r, R_CTRL, selected ? th().accent_soft : th().hover);
     }
     if (selected) {
-        f.g.fill(Rect::new_(r.x, r.y + 8.0f, 3.0f, r.h - 16.0f), 1.5f, th().accent);
+        f.g.fill(Rect::new_(r.x, r.y + 8.0f, 3.0f, r.h - 16.0f), 0.0f, th().accent);
     }
     const Rect label_r = Rect::new_(r.x + 16.0f, r.y, r.w - 20.0f, r.h);
     const Weight weight = selected ? Weight::Semibold : Weight::Normal;
@@ -753,3 +805,35 @@ void picker(Frame& f, const View& v, const Picker& p) {
 }
 
 } // namespace view::buttons
+
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+namespace {
+
+using namespace view::buttons;
+
+TEST(button_names_fit_their_column) {
+    const float room = name_w(view::CW - ART_W - 1.0f);
+    for (const i18n::Lang lang : i18n::LANG_ALL) {
+        i18n::with_lang(lang, [&] {
+            for (size_t i = 0; i < BUTTON_NAMES.size(); i++) {
+                // One line, or two for a long name: never an ellipsis.
+                const auto [first, second] = view::name_lines(button_name(i), room, Size::Body);
+                CHECK(view::text_w(first, Size::Body) <= room);
+                if (second) {
+                    CHECK(view::text_w(*second, Size::Body) <= room);
+                }
+            }
+        });
+    }
+    // English, the language of most screenshots, needs no second line.
+    i18n::with_lang(i18n::Lang::En, [&] {
+        for (size_t i = 0; i < BUTTON_NAMES.size(); i++) {
+            CHECK(!view::name_lines(button_name(i), room, Size::Body).second);
+        }
+    });
+}
+
+} // namespace
+#endif

@@ -179,10 +179,9 @@ void mouse(Frame& f, Rect r, Marks marks) {
         {{MIDDLE, WHEEL}, {DPI, DPI_KEY}, {FORWARD, FORWARD_KEY}, {BACK, BACK_KEY}}};
     for (const auto& [i, part] : parts) {
         const Rect pr = fit.rect(part);
-        const float radius = std::min(pr.w, pr.h) / 2.0f;
-        const Color c = lit == i ? th().accent : fill;
-        f.g.fill(pr, radius, c);
-        f.g.stroke(pr, radius, OUTLINE, line);
+        const Color c = lit == i ? th().acc_fill : fill;
+        f.g.fill(pr, 0.0f, c);
+        f.g.stroke(pr, 0.0f, OUTLINE, line);
     }
 
     if (buttons) {
@@ -193,9 +192,9 @@ void mouse(Frame& f, Rect r, Marks marks) {
 void marker(Frame& f, float cx, float cy, size_t index, bool lit) {
     const Color bg = lit ? th().accent : th().card;
     const Color fg = lit ? th().on_accent : th().text;
-    f.g.circle(cx, cy, MARK_R, bg);
+    dot(f.g, cx, cy, MARK_R, bg);
     if (!lit) {
-        f.g.ring(cx, cy, MARK_R, 1.0f, th().muted);
+        frame(f.g, cx, cy, MARK_R, 1.0f, th().muted);
     }
     const Rect r = Rect::new_(cx - MARK_R, cy - MARK_R, 2.0f * MARK_R, 2.0f * MARK_R);
     f.g.text(std::to_string(index + 1), r, Size::Caption, Weight::Semibold, Align::Center, fg);

@@ -21,9 +21,10 @@
 #include <utility>
 #include <vector>
 
+#include "edition.hpp"
 #include "gfx.hpp"
 #include "i18n.hpp"
-#include "main.hpp"
+#include "whisker.hpp"
 #include "util.hpp"
 #include "view/internal.hpp"
 
@@ -147,22 +148,20 @@ bool notes_cut(std::string_view notes) {
 }
 
 void status_notice(Frame& f, const UpdateView& u) {
-    // Left edge flush with the cards.
-    constexpr float X = X0;
+    // Right end of the status bar; the connection is on the left.
+    constexpr float PAD = 12.0f;
     if (!u.offer || !u.notice) {
         return;
     }
     const Offer& o = *u.offer;
     const std::string text = fill(tr(T::UpdateAvailable), {o.version});
-    const float w = text_w(text, Size::Caption) + 14.0f;
-    const Rect r = Rect::new_(X, PAGE_H + (STATUS_H - 16.0f) / 2.0f, w, 16.0f);
-    const Rect area = Rect::new_(r.x - 8.0f, PAGE_H + 3.0f, r.w + 16.0f, STATUS_H - 6.0f);
+    const float w = text_w(text, Size::Caption) + 2.0f * PAD;
+    const Rect area = Rect::new_(WIDTH - w, PAGE_H + 1.0f, w, STATUS_H - 1.0f);
     if (f.button(act::UpdateShow{}, area)) {
-        f.g.fill(area, R_CTRL / 2.0f, th().hover);
+        f.g.fill(area, 0.0f, th().sel);
     }
-    f.g.circle(r.x + 3.5f, r.y + r.h / 2.0f, 3.5f, th().accent);
-    const Rect label = Rect::new_(r.x + 12.0f, r.y, r.w - 12.0f, r.h);
-    f.g.text(text, label, Size::Caption, Weight::Semibold, Align::Left, th().accent);
+    const Rect label = Rect::new_(area.x, area.y, area.w - PAD, area.h);
+    f.g.text(text, label, Size::Caption, Weight::Semibold, Align::Right, th().acc);
 }
 
 void about_row(Frame& f, const UpdateView& u, float x, float y, float w) {
@@ -172,7 +171,8 @@ void about_row(Frame& f, const UpdateView& u, float x, float y, float w) {
     const std::string_view label = tr(T::UpdateCheck);
     const float bw = text_w(label, Size::Body) + 36.0f;
     const Rect b = Rect::new_(x, y, bw, H);
-    if (u.probe == Probe::Checking) {
+    // An attached edition has its own release channel: nothing to ask here.
+    if (u.probe == Probe::Checking || edition::updates_off()) {
         f.dead_button(b, label);
     } else {
         f.push_button(act::UpdateCheck{}, b, label, false);
@@ -233,7 +233,7 @@ void update_dialog(Frame& f, const UpdateView& u) {
 
     const Rect inner = d.inset(PAD);
     f.caption_in(tr(T::UpdateTitle), inner.x, inner.y, inner.w);
-    mouse_logo(f.g, inner.x + 4.0f, inner.y + 34.0f);
+    logo(f.g, inner.x, inner.y + 28.0f, 32.0f);
     const std::string name = std::string(APP_NAME) + " " + o.version;
     const Rect name_r = Rect::new_(inner.x + 40.0f, inner.y + 26.0f, inner.w - 160.0f, 30.0f);
     f.g.text(name, name_r, Size::Subtitle, Weight::Bold, Align::Left, th().text);

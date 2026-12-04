@@ -47,12 +47,17 @@ Color badge_color(Badge k) {
     return th().subtle;
 }
 
-// Raw status bytes and "Copy for support".
+// Raw status bytes, "Copy for support", and the way to the
+// diagnostic log (to read, copy or send it at any time).
 void diagnostics(Frame& f, const DeviceView& d, float y) {
     constexpr float BTN_W = 190.0f;
+    constexpr float LINK_GAP = 24.0f;
     const Rect card = Rect::new_(X0, y, CW, 56.0f);
     f.card(card);
-    f.caption(tr(T::DevStatus), card.x + PAD, card.y + 8.0f);
+    const std::string_view caption = tr(T::DevStatus);
+    f.caption(caption, card.x + PAD, card.y + 8.0f);
+    const float link_x = card.x + PAD + text_w(caption, Size::Label) + LINK_GAP;
+    text_link(f, act::ShowLog{}, tr(T::ShowLog), link_x, card.y + 6.0f);
     const bool none = d.status.empty();
     const std::string_view text = none ? tr(T::NotReported) : std::string_view(d.status);
     const Color color = none ? th().subtle : th().text;
@@ -133,6 +138,16 @@ void device_page(Frame& f, const View& v) {
 //  |                                |     | ● Experimental   Help add …    |
 //  |              [Cancel] [Use]    |     | [‹ Back]       [Cancel] [Use]  |
 //  +--------------------------------+     +--------------------------------+
+//
+//  While the mice are still being listed (the first scan of the session):
+//  +--------------------------------+
+//  | Which mouse do you use?        |
+//  | Looking for mice…              |
+//  |                        [Cancel]|
+//  +--------------------------------+
+//
+//  Steps 1 and 2 opened from "Change mouse" also note "Refetching HID
+//  devices…" in the top right, until the scan they started brings its list.
 
 namespace {
 
@@ -213,9 +228,9 @@ void found_row(Frame& f, const Found& m, Act act, Rect r, Mark mark) {
     // Radio marker: a ring, filled with a dot when picked.
     const float cx = r.x + 26.0f;
     const float cy = r.y + r.h / 2.0f;
-    f.g.ring(cx, cy, RADIO_R, 1.5f, sel ? th().accent : th().subtle);
+    frame(f.g, cx, cy, RADIO_R, 1.5f, sel ? th().accent : th().subtle);
     if (sel) {
-        f.g.circle(cx, cy, RADIO_R / 2.0f, th().accent);
+        dot(f.g, cx, cy, RADIO_R / 2.0f, th().accent);
     }
 
     // Name on top; support dot and level below.
@@ -229,7 +244,7 @@ void found_row(Frame& f, const Found& m, Act act, Rect r, Mark mark) {
     if (m.via) {
         sub = sub + " · " + std::string(tr(*m.via));
     }
-    f.g.circle(x + 4.0f, r.y + 39.0f, 3.5f, badge_color(m.kind));
+    dot(f.g, x + 4.0f, r.y + 39.0f, 3.5f, badge_color(m.kind));
     f.g.text(sub, Rect::new_(x + 14.0f, r.y + 30.0f, w - 14.0f, 18.0f), Size::Caption, Weight::Normal, Align::Left, th().muted);
 }
 
@@ -263,7 +278,7 @@ void list_row(Frame& f, Act act, Rect r, bool selected) {
         f.g.fill(r, R_CTRL, selected ? th().accent_soft : th().hover);
     }
     if (selected) {
-        f.g.fill(Rect::new_(r.x, r.y + 7.0f, 3.0f, r.h - 14.0f), 1.5f, th().accent);
+        f.g.fill(Rect::new_(r.x, r.y + 7.0f, 3.0f, r.h - 14.0f), 0.0f, th().accent);
     }
 }
 
@@ -304,8 +319,8 @@ void scroll_cue(Frame& f, Rect area, size_t top, size_t count) {
         return;
     }
     const Rect track = Rect::new_(area.x + area.w - FRAME_PAD - SCROLL_W, area.y + FRAME_PAD, SCROLL_W, area.h - 2.0f * FRAME_PAD);
-    f.g.fill(track, SCROLL_W / 2.0f, th().border);
-    f.g.fill(thumb(track, top, count), SCROLL_W / 2.0f, th().subtle);
+    f.g.fill(track, 0.0f, th().border);
+    f.g.fill(thumb(track, top, count), 0.0f, th().subtle);
     if (!more_below(top, count)) {
         return;
     }
@@ -332,7 +347,7 @@ void brand_list(Frame& f, const Detect& d, Rect area) {
         const Rect r = row_rect(area, k, d.brand_top, count);
         const bool sel = k == d.brand;
         list_row(f, act::DetectBrand{k}, r, sel);
-        f.g.circle(r.x + 16.0f, r.y + r.h / 2.0f, 4.0f, badge_color(b.kind));
+        dot(f.g, r.x + 16.0f, r.y + r.h / 2.0f, 4.0f, badge_color(b.kind));
         const Weight weight = sel ? Weight::Semibold : Weight::Normal;
         const Rect label = Rect::new_(r.x + 28.0f, r.y, r.w - 34.0f, r.h);
         f.g.text(b.name, label, Size::Body, weight, Align::Left, sel ? th().text : th().muted);
@@ -350,7 +365,7 @@ void model_list(Frame& f, const Detect& d, Rect area) {
         const Rect r = row_rect(area, k, d.model_top, count);
         const bool sel = k == d.model;
         list_row(f, act::DetectSel{k}, r, sel);
-        f.g.circle(r.x + 16.0f, r.y + r.h / 2.0f, 4.0f, badge_color(m.kind));
+        dot(f.g, r.x + 16.0f, r.y + r.h / 2.0f, 4.0f, badge_color(m.kind));
         const Weight weight = sel ? Weight::Semibold : Weight::Normal;
         const Rect name = Rect::new_(r.x + 28.0f, r.y, r.w - 34.0f, r.h);
         f.g.text(m.title, name, Size::Body, weight, Align::Left, sel ? th().text : th().muted);
@@ -388,7 +403,7 @@ void support_line(Frame& f, const Detect& d, Rect r) {
     }
     const DetectRow& m = d.models[d.model];
     const Color color = badge_color(m.kind);
-    f.g.circle(r.x + 4.0f, r.y + r.h / 2.0f, 4.0f, color);
+    dot(f.g, r.x + 4.0f, r.y + r.h / 2.0f, 4.0f, color);
     const float badge_w = text_w(m.badge, SIZE) + 12.0f;
     f.g.text(m.badge, Rect::new_(r.x + 14.0f, r.y, badge_w, r.h), SIZE, Weight::Semibold, Align::Left, color);
     if (m.kind != Badge::Warn && m.kind != Badge::Muted) {
@@ -420,26 +435,27 @@ void list_step(Frame& f, const Detect& d, const Layout& l) {
     support_line(f, d, Rect::new_(inner.x, y, inner.w, SUPPORT_H));
 }
 
-} // namespace
-
-void detect_dialog(Frame& f, const Detect& d) {
-    const Layout l = layout();
-    f.g.fill(Rect::new_(0.0f, 0.0f, WIDTH, HEIGHT), 0.0f, th().scrim);
-    f.g.fill(l.dlg, RADIUS, th().card_hi);
-    f.g.stroke(l.dlg, RADIUS, 1.0f, th().border);
-
-    const Rect inner = l.inner;
-    f.g.text(tr(T::DetectTitle), Rect::new_(inner.x, inner.y, inner.w, 28.0f), Size::Subtitle, Weight::Bold, Align::Left, th().text);
-    switch (d.step) {
-    case DetectStep::Found:
-        found_step(f, d, inner);
-        break;
-    case DetectStep::List:
-        list_step(f, d, l);
-        break;
+// Top right, where the "Help add your mouse" dialog shows its step: the
+// rows are the last list and the one "Change mouse" started is on its way.
+void refetch_note(Frame& f, const Detect& d, Rect inner) {
+    if (!d.refetching) {
+        return;
     }
+    const std::string_view label = tr(T::DetectRefetching);
+    const float w = text_w(label, Size::Caption);
+    f.g.text(label, Rect::new_(inner.x + inner.w - w, inner.y + 4.0f, w, 20.0f), Size::Caption, Weight::Normal, Align::Right, th().muted);
+}
 
-    // Buttons: "‹ Back" on step 2 when step 1 exists; Cancel, Use.
+// While the first list of mice is on its thread: the caption the "Help add
+// your mouse" dialog shows in the same situation, and nothing but Cancel.
+void searching_step(Frame& f, Rect inner) {
+    f.g.text(tr(T::ReportFinding), Rect::new_(inner.x, inner.y + 44.0f, inner.w, 22.0f), Size::Body, Weight::Normal, Align::Left, th().muted);
+    const float by = inner.y + inner.h - BTN_H;
+    f.push_button(act::DetectCancel{}, Rect::new_(inner.x + inner.w - CANCEL_W, by, CANCEL_W, BTN_H), tr(T::Cancel), true);
+}
+
+// Buttons: "‹ Back" on step 2 when step 1 exists; Cancel, Use.
+void buttons(Frame& f, const Detect& d, Rect inner) {
     const float by = inner.y + inner.h - BTN_H;
     if (d.step == DetectStep::List && !d.found.empty()) {
         const std::string_view label = tr(T::BackToDetected);
@@ -454,6 +470,33 @@ void detect_dialog(Frame& f, const Detect& d) {
         return;
     }
     f.push_button(act::DetectUse{}, use_btn, tr(T::UseMouse), true);
+}
+
+} // namespace
+
+void detect_dialog(Frame& f, const Detect& d) {
+    const Layout l = layout();
+    f.g.fill(Rect::new_(0.0f, 0.0f, WIDTH, HEIGHT), 0.0f, th().scrim);
+    f.g.fill(l.dlg, RADIUS, th().card_hi);
+    f.g.stroke(l.dlg, RADIUS, 1.0f, th().border);
+
+    const Rect inner = l.inner;
+    f.g.text(tr(T::DetectTitle), Rect::new_(inner.x, inner.y, inner.w, 28.0f), Size::Subtitle, Weight::Bold, Align::Left, th().text);
+    switch (d.step) {
+    case DetectStep::Searching:
+        searching_step(f, inner);
+        break;
+    case DetectStep::Found:
+        found_step(f, d, inner);
+        refetch_note(f, d, inner);
+        buttons(f, d, inner);
+        break;
+    case DetectStep::List:
+        list_step(f, d, l);
+        refetch_note(f, d, inner);
+        buttons(f, d, inner);
+        break;
+    }
 }
 
 // New-mouse offer over the title row: mouse icon, name with its support
