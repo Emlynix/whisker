@@ -5,6 +5,7 @@
 // See update.hpp for the channels and the manifest format.
 #include "update.hpp"
 
+#include "edition.hpp"
 #include "platform/platform.hpp"
 #include "update/json.hpp"
 #include "update/sha256.hpp"
@@ -25,6 +26,8 @@ namespace fs = std::filesystem;
 using json::Json;
 
 constexpr std::string_view MANIFEST_URL = "https://whisker.emlynix.com/latest.json";
+// The open app in the signed statement.
+constexpr std::string_view PRODUCT = "whisker";
 constexpr std::string_view GITHUB_URL = "https://api.github.com/repos/Emlynix/whisker/releases/latest";
 constexpr std::string_view AGENT = "Whisker/" WHISKER_VERSION;
 
@@ -46,7 +49,7 @@ constexpr uint16_t HTTP_NOT_FOUND = 404;
 constexpr std::array<uint16_t, 5> HTTP_REDIRECTS = {301, 302, 303, 307, 308};
 
 // Hosts the manifests may come from (redirects included).
-constexpr std::array<std::string_view, 2> MANIFEST_HOSTS = {"whisker.emlynix.com", "api.github.com"};
+constexpr std::array<std::string_view, 3> MANIFEST_HOSTS = {"whisker.emlynix.com", "dl.emlynix.com", "api.github.com"};
 // Hosts a binary may be downloaded from (redirects included):
 // dl.emlynix.com mirrors the GitHub release files.
 constexpr std::array<std::string_view, 4> DOWNLOAD_HOSTS = {
@@ -238,12 +241,32 @@ struct Manifest {
     bool operator==(const Manifest&) const = default;
 };
 
-// Offered only when strictly newer and downloadable for this platform.
-Check judge(Manifest m, Version current) {
-    if (!m.asset || !(m.version > current)) {
+// The newest release that is strictly newer than `current`, has a file
+// for this platform and is dated within the source's last day.
+//
+//   until 2027-11-13:   1.2.0 (2028-01-05)  skipped
+//                       1.1.0 (2027-10-01)  offered
+//                       1.0.0 (2026-11-20)  older
+Check pick(std::vector<Manifest> list, Version current, const Source& src) {
+    // An undated release can't be shown to be within the day.
+    const auto within = [&](const Manifest& m) { return !src.until || (!m.date.empty() && m.date <= *src.until); };
+    // Rust `max_by_key`: the last of equal maxima wins.
+    Manifest* newest = nullptr;
+    for (Manifest& m : list) {
+        if (!(m.version > current && m.asset && within(m))) {
+            continue;
+        }
+        if (newest == nullptr || m.version >= newest->version) {
+            newest = &m;
+        }
+    }
+
+    if (newest == nullptr || !newest->asset) {
         return check_::Current{};
     }
-    return check_::Newer{Release{m.version, std::move(m.date), std::move(m.notes), std::make_shared<const Asset>(std::move(*m.asset))}};
+    Manifest& m = *newest;
+    return check_::Newer{Release{m.version, std::move(m.date), std::move(m.notes), std::make_shared<const Asset>(std::move(*m.asset)),
+                                 src.product, src.key, src.dated}};
 }
 
 // GET with checked redirects; `None` on 404.
@@ -290,7 +313,7 @@ std::expected<std::optional<std::vector<uint8_t>>, Fail> fetch(const Url& start,
 bool valid_utf8(std::string_view s);
 
 template <class P>
-std::expected<std::optional<Manifest>, Fail> read_manifest(std::string_view url, P parse) {
+std::expected<std::optional<std::vector<Manifest>>, Fail> read_manifest(std::string_view url, P parse) {
     const auto u = parse_url(url);
     if (!u) {
         return std::unexpected(Fail::Refused);
@@ -300,7 +323,7 @@ std::expected<std::optional<Manifest>, Fail> read_manifest(std::string_view url,
         return std::unexpected(body.error());
     }
     if (!*body) {
-        return std::optional<Manifest>{};
+        return std::optional<std::vector<Manifest>>{};
     }
     const std::string_view text(reinterpret_cast<const char*>((*body)->data()), (*body)->size());
     if (!valid_utf8(text)) {
@@ -422,19 +445,15 @@ std::optional<std::string_view> str_of(const Json* j, std::string_view key) {
     return v->str();
 }
 
-// latest.json; `key` picks this platform's asset.
-std::optional<Manifest> parse_manifest(std::string_view text, std::string_view key) {
-    const auto j = json::parse(text);
-    if (!j) {
-        return std::nullopt;
-    }
-    const auto ver = str_of(&*j, "version");
+// One release of a manifest.
+std::optional<Manifest> release_of(const Json& j, std::string_view key) {
+    const auto ver = str_of(&j, "version");
     const auto version = ver ? parse_version(*ver) : std::nullopt;
     if (!version) {
         return std::nullopt;
     }
 
-    const Json* assets = j->get("assets");
+    const Json* assets = j.get("assets");
     const Json* a = assets != nullptr ? assets->get(key) : nullptr;
     std::optional<Asset> asset;
     if (a != nullptr) {
@@ -446,11 +465,46 @@ std::optional<Manifest> parse_manifest(std::string_view text, std::string_view k
 
     return Manifest{
         *version,
-        str_of(&*j, "date").transform(clean_date).value_or(""),
-        str_of(&*j, "notes").transform(clean_notes).value_or(""),
+        str_of(&j, "date").transform(clean_date).value_or(""),
+        str_of(&j, "notes").transform(clean_notes).value_or(""),
         std::move(asset),
     };
 }
+
+// latest.json with the releases before it, newest first:
+// `"older": [{ "version": …, "date": …, "notes": …, "assets": … }]`.
+// A malformed older entry is skipped.
+std::optional<std::vector<Manifest>> parse_channel(std::string_view text, std::string_view key) {
+    const auto j = json::parse(text);
+    if (!j) {
+        return std::nullopt;
+    }
+    auto first = release_of(*j, key);
+    if (!first) {
+        return std::nullopt;
+    }
+    std::vector<Manifest> list;
+    list.push_back(std::move(*first));
+    if (const Json* older = j->get("older")) {
+        for (const Json& o : older->items()) {
+            if (auto m = release_of(o, key)) {
+                list.push_back(std::move(*m));
+            }
+        }
+    }
+    return list;
+}
+
+#ifdef WHISKER_TESTS
+// latest.json; `key` picks this platform's asset.
+std::optional<Manifest> parse_manifest(std::string_view text, std::string_view key) {
+    const auto j = json::parse(text);
+    if (!j) {
+        return std::nullopt;
+    }
+    return release_of(*j, key);
+}
+#endif
 
 // GitHub `releases/latest`; `name` picks this platform's asset.
 std::optional<Manifest> parse_github(std::string_view text, std::string_view name) {
@@ -597,12 +651,20 @@ std::expected<void, Fail> swap(const fs::path& exe, std::span<const uint8_t> byt
 
 // ---- public -----------------------------------------------------------------
 
+Source Source::open() {
+    return Source{PRODUCT, MANIFEST_URL, GITHUB_URL, sig::RELEASE_KEY, std::nullopt, Dated::No};
+}
+
+Source Source::of(edition::Channel c) {
+    return Source{c.product, c.manifest, std::nullopt, c.key, std::move(c.until), Dated::Yes};
+}
+
 std::string Version::to_string() const {
     return util::format("%u.%u.%u", _0[0], _0[1], _0[2]);
 }
 
 bool Release::operator==(const Release& o) const {
-    if (version != o.version || date != o.date || notes != o.notes) {
+    if (version != o.version || date != o.date || notes != o.notes || product != o.product || key != o.key || dated != o.dated) {
         return false;
     }
     if (asset == nullptr || o.asset == nullptr) {
@@ -611,7 +673,7 @@ bool Release::operator==(const Release& o) const {
     return *asset == *o.asset;
 }
 
-std::expected<Check, Fail> check() {
+std::expected<Check, Fail> check(const Source& src) {
     if (!TARGET) {
         return check_::NoInfo{};
     }
@@ -620,17 +682,29 @@ std::expected<Check, Fail> check() {
 
     // `Ok(())`: the primary channel has no manifest (404).
     std::expected<void, Fail> primary;
-    auto web = read_manifest(MANIFEST_URL, [&](std::string_view t) { return parse_manifest(t, target.key); });
+    auto web = read_manifest(src.manifest, [&](std::string_view t) { return parse_channel(t, target.key); });
     if (web && *web) {
-        return judge(std::move(**web), current);
+        return pick(std::move(**web), current, src);
     }
     if (!web) {
         primary = std::unexpected(web.error());
     }
+    if (!src.github) {
+        if (!primary) {
+            return std::unexpected(primary.error());
+        }
+        return check_::NoInfo{};
+    }
 
-    auto github = read_manifest(GITHUB_URL, [&](std::string_view t) { return parse_github(t, target.asset); });
+    auto github = read_manifest(*src.github, [&](std::string_view t) {
+        return parse_github(t, target.asset).transform([](Manifest m) {
+            std::vector<Manifest> one;
+            one.push_back(std::move(m));
+            return one;
+        });
+    });
     if (github && *github) {
-        return judge(std::move(**github), current);
+        return pick(std::move(**github), current, src);
     }
     if (!primary) {
         return std::unexpected(primary.error());
@@ -676,7 +750,11 @@ std::expected<std::vector<uint8_t>, Fail> download(const Release& r) {
     if (!TARGET) {
         return std::unexpected(Fail::Unsigned);
     }
-    if (!sig::verify(sig::statement(TARGET->key, r.version.to_string(), digest), der)) {
+    std::optional<std::string_view> day;
+    if (r.dated == Dated::Yes) {
+        day = r.date;
+    }
+    if (!sig::verify(r.key, sig::statement(r.product, TARGET->key, r.version.to_string(), day, digest), der)) {
         return std::unexpected(Fail::Unsigned);
     }
     return body;
@@ -782,11 +860,80 @@ TEST(versions_compare_numerically) {
 TEST(only_newer_versions_are_offered) {
     const std::optional<Asset> asset = Asset{util::must(parse_url("https://github.com/a")), {}, signature::Missing{}};
     const auto m = [](std::string_view ver, std::optional<Asset> a) { return Manifest{v(ver), "", "", std::move(a)}; };
+    const auto judge = [](Manifest m, Version current) {
+        std::vector<Manifest> one;
+        one.push_back(std::move(m));
+        return pick(std::move(one), current, Source::open());
+    };
     CHECK(std::holds_alternative<check_::Newer>(judge(m("0.9.1", asset), v("0.9.0"))));
     CHECK(judge(m("0.9.0", asset), v("0.9.0")) == Check(check_::Current{}));
     CHECK(judge(m("0.8.9", asset), v("0.9.0")) == Check(check_::Current{}));
     // Newer, but nothing to download for this platform.
     CHECK(judge(m("1.0.0", std::nullopt), v("0.9.0")) == Check(check_::Current{}));
+}
+
+constexpr std::string_view DL = "https://dl.emlynix.com/whisker-pro/stable";
+
+Source channel(std::optional<std::string_view> until) {
+    constexpr std::string_view manifest = "https://dl.emlynix.com/whisker-pro/stable/latest.json";
+    std::array<uint8_t, 64> key{};
+    key.fill(7);
+    return Source::of(edition::Channel{"whisker-pro", manifest, key, "", until.transform([](std::string_view d) { return std::string(d); })});
+}
+
+std::vector<Manifest> history() {
+    const auto entry = [](std::string_view ver, std::string_view date) {
+        const std::string v(ver);
+        return R"({"version":")" + v + R"(","date":")" + std::string(date) + R"(","assets":{"k":{"url":")" + std::string(DL) + "/" + v +
+               R"(/w","sha256":")" + std::string(HEX) + R"("}}})";
+    };
+    const std::string newest = entry("1.2.0", "2028-01-05");
+    const std::string_view open = std::string_view(newest).substr(0, newest.size() - 1);
+    const std::array<std::string, 4> older = {entry("1.1.0", "2027-10-01"), entry("1.0.5", ""), R"({"version":"bad"})", entry("1.0.0", "2026-11-20")};
+    std::string joined;
+    for (const std::string& o : older) {
+        joined += (joined.empty() ? "" : ",") + o;
+    }
+    return util::must(parse_channel(std::string(open) + R"(,"older":[)" + joined + "]}", "k"));
+}
+
+std::optional<std::string> offered(const Check& c) {
+    if (const auto* n = std::get_if<check_::Newer>(&c)) {
+        return n->_0.version.to_string();
+    }
+    return std::nullopt;
+}
+
+TEST(an_edition_gets_the_newest_release_within_its_day) {
+    CHECK_EQ(history().size(), size_t{4});
+    CHECK(offered(pick(history(), v("1.0.0"), channel(std::nullopt))) == std::optional<std::string>("1.2.0"));
+    // Updates ended before 1.2.0 came out: 1.1.0 is the last one.
+    CHECK(offered(pick(history(), v("1.0.0"), channel("2027-11-13"))) == std::optional<std::string>("1.1.0"));
+    CHECK(offered(pick(history(), v("1.0.0"), channel("2027-10-01"))) == std::optional<std::string>("1.1.0"));
+    CHECK(offered(pick(history(), v("1.1.0"), channel("2027-11-13"))) == std::nullopt);
+    // The undated 1.0.5 is never within a day.
+    CHECK(offered(pick(history(), v("1.0.0"), channel("2027-09-30"))) == std::nullopt);
+}
+
+TEST(an_edition_file_carries_its_own_signer) {
+    const Check c = pick(history(), v("1.0.0"), channel(std::nullopt));
+    const auto* r = std::get_if<check_::Newer>(&c);
+    CHECK(r != nullptr);
+    if (r == nullptr) {
+        return;
+    }
+    std::array<uint8_t, 64> sevens{};
+    sevens.fill(7);
+    CHECK(r->_0.product == "whisker-pro" && r->_0.key == sevens && r->_0.dated == Dated::Yes);
+    const Check co = pick(history(), v("1.0.0"), Source::open());
+    const auto* open = std::get_if<check_::Newer>(&co);
+    CHECK(open != nullptr);
+    if (open == nullptr) {
+        return;
+    }
+    CHECK(open->_0.product == PRODUCT && open->_0.key == sig::RELEASE_KEY && open->_0.dated == Dated::No);
+    // Its manifest is not looked for on GitHub.
+    CHECK(channel(std::nullopt).github == std::nullopt);
 }
 
 TEST(urls_are_https_only) {
@@ -836,7 +983,8 @@ TEST(binaries_come_from_the_download_server) {
     // Manifest on the web, files on dl.emlynix.com (mirror of GitHub).
     const Url dl = util::must(parse_url("https://dl.emlynix.com/whisker/0.9.1/whisker-windows-x86_64.exe"));
     CHECK(allows(Purpose::Binary, dl) && allows(Purpose::Signature, dl));
-    CHECK(!allows(Purpose::Manifest, dl));
+    // An edition's manifest lives there too.
+    CHECK(allows(Purpose::Manifest, dl));
     CHECK(!allows(Purpose::Binary, util::must(parse_url("https://whisker.emlynix.com/w.exe"))));
 }
 
@@ -906,7 +1054,7 @@ TEST(notes_and_dates_are_cleaned) {
 
 // Live network: `tests --ignored live_`.
 TEST_IGNORED(live_check_and_redirected_download) {
-    const auto c = check();
+    const auto c = check(Source::open());
     std::printf("check: %s\n", c ? "ok" : "err");
     constexpr std::string_view SMALL_ASSET = "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-pc-windows-msvc.zip.sha256";
     const auto body = fetch(util::must(parse_url(SMALL_ASSET)), Purpose::Binary);

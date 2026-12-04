@@ -19,16 +19,16 @@
 
 namespace update::sig {
 
-namespace {
-
 // Public half of the release key (x || y, P-256). The private key is kept
 // outside the repository.
-constexpr std::array<uint8_t, 64> RELEASE_KEY = {
+const std::array<uint8_t, 64> RELEASE_KEY = {
     0x88, 0xee, 0x18, 0x58, 0xb1, 0x67, 0x48, 0xcd, 0x58, 0xe0, 0xd8, 0x38, 0x06, 0xc2, 0xe5, 0x75,
     0x52, 0x2a, 0xbc, 0x0b, 0x27, 0x76, 0x68, 0x0e, 0x71, 0x7b, 0x40, 0x3d, 0x17, 0xa4, 0x68, 0x27,
     0x77, 0xb2, 0x91, 0xf7, 0x3e, 0x7a, 0x43, 0x5b, 0x6a, 0xeb, 0xa2, 0x9c, 0xc2, 0xf3, 0x39, 0x79,
     0x20, 0xc4, 0xbd, 0xb6, 0x80, 0xf7, 0x52, 0xc8, 0x64, 0x87, 0x9a, 0xcf, 0xbb, 0x55, 0x67, 0x2b,
 };
+
+namespace {
 
 constexpr size_t INT_LEN = 32;
 constexpr uint8_t DER_SEQUENCE = 0x30;
@@ -112,19 +112,24 @@ bool is_ascii_ws(char c) {
 
 } // namespace
 
-std::string statement(std::string_view target, std::string_view version, const std::array<uint8_t, 32>& sha) {
+std::string statement(std::string_view product, std::string_view target, std::string_view version, std::optional<std::string_view> day,
+                      const std::array<uint8_t, 32>& sha) {
     std::string hex;
     for (uint8_t b : sha) {
         char buf[3];
         std::snprintf(buf, sizeof buf, "%02x", b);
         hex += buf;
     }
-    return "whisker|" + std::string(target) + "|" + std::string(version) + "|" + hex;
+    std::string out = std::string(product) + "|" + std::string(target) + "|" + std::string(version) + "|";
+    if (day) {
+        out += std::string(*day) + "|";
+    }
+    return out + hex;
 }
 
-bool verify(std::string_view statement, std::span<const uint8_t> der) {
+bool verify(const std::array<uint8_t, 64>& key, std::string_view statement, std::span<const uint8_t> der) {
     const Bytes bytes(reinterpret_cast<const uint8_t*>(statement.data()), statement.size());
-    return verify_with(RELEASE_KEY, sha256::digest(bytes), der);
+    return verify_with(key, sha256::digest(bytes), der);
 }
 
 std::optional<std::vector<uint8_t>> base64(std::string_view s) {
@@ -182,6 +187,7 @@ using namespace update::sig;
 };
 constexpr std::string_view TEST_SIG = "MEUCIGdZlc+Vw9U8CYV4/3hjjgjs5ZyDTpMtFGMWtYZ+XY5cAiEAsYeX9TzIO4PDYWbH7sDUlycvZpAXstm83VeFtMy+HjU=";
 [[maybe_unused]] constexpr std::string_view PAYLOAD = "whisker test payload";
+[[maybe_unused]] constexpr std::string_view PRODUCT = "whisker";
 // The test key's signature of the payload's release statement (0.9.1).
 [[maybe_unused]] constexpr std::string_view TEST_STATEMENT_SIG = "MEUCIQCQbb9aS1bSy6DJIpt6D+LS+jnnPswWQiyLItt0ie3RcgIgKEj6s/eqgUZnp6v4uqcXTH1F+vfpqamaL4c5VNO9Ohc=";
 
@@ -222,7 +228,7 @@ TEST(signatures_verify_only_for_their_key_and_data) {
     const auto other = update::sha256::digest(bytes("whisker test payloaD"));
     CHECK(!update::sig::verify_with(TEST_KEY, other, der));
     // Signed by the test key, not the release key.
-    CHECK(!verify(statement("windows-x86_64", "0.9.1", digest), der));
+    CHECK(!verify(RELEASE_KEY, statement(PRODUCT, "windows-x86_64", "0.9.1", std::nullopt, digest), der));
     auto bad = der;
     bad[10] ^= 1;
     CHECK(!update::sig::verify_with(TEST_KEY, digest, bad));
@@ -231,13 +237,26 @@ TEST(signatures_verify_only_for_their_key_and_data) {
 TEST(signature_binds_version_and_platform) {
     const auto der = util::must(base64(TEST_STATEMENT_SIG));
     const auto sha = update::sha256::digest(bytes(PAYLOAD));
-    const auto check = [&](std::string_view target, std::string_view version) {
-        return update::sig::verify_with(TEST_KEY, update::sha256::digest(bytes(statement(target, version, sha))), der);
+    const auto check = [&](std::string_view product, std::string_view target, std::string_view version) {
+        return verify(TEST_KEY, statement(product, target, version, std::nullopt, sha), der);
     };
-    CHECK(check("windows-x86_64", "0.9.1"));
-    // The same file claimed as another version or platform: refused.
-    CHECK(!check("windows-x86_64", "99.0.0"));
-    CHECK(!check("linux-x86_64", "0.9.1"));
+    CHECK(check(PRODUCT, "windows-x86_64", "0.9.1"));
+    // The same file claimed as another version, platform or edition:
+    // refused.
+    CHECK(!check(PRODUCT, "windows-x86_64", "99.0.0"));
+    CHECK(!check(PRODUCT, "linux-x86_64", "0.9.1"));
+    CHECK(!check("whisker-pro", "windows-x86_64", "0.9.1"));
+    // Nor with a day added: another day is another statement.
+    const auto dated = [&](std::string_view day) { return statement(PRODUCT, "windows-x86_64", "0.9.1", day, sha); };
+    CHECK(!verify(TEST_KEY, dated("2026-11-20"), der));
+    CHECK_NE(dated("2026-11-20"), dated("2026-11-21"));
+    std::array<uint8_t, 32> ab{};
+    ab.fill(0xab);
+    std::string want = "p|t|1.0.0|2026-11-20|";
+    for (int i = 0; i < 32; i++) {
+        want += "ab";
+    }
+    CHECK_EQ(statement("p", "t", "1.0.0", "2026-11-20", ab), want);
 }
 #endif
 #endif
