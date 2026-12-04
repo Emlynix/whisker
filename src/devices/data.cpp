@@ -8,6 +8,7 @@
 #include <array>
 #include <charconv>
 #include <limits>
+#include <tuple>
 
 #include "devices/internal.hpp"
 #include "util.hpp"
@@ -57,6 +58,17 @@ constexpr std::array<std::pair<std::string_view, Link>, 2> LINKS = {{{"receiver"
 constexpr std::array<std::pair<std::string_view, T>, 1> LABELS = {{{"oem", T::BrandOem}}};
 
 constexpr std::array<std::pair<std::string_view, bool>, 2> BOOLS = {{{"true", true}, {"false", false}}};
+
+constexpr std::array<std::pair<std::string_view, Hand>, 4> HANDS = {{
+    {"right", Hand::Right},
+    {"ambi", Hand::Ambi},
+    {"left", Hand::Left},
+    {"vertical", Hand::Vertical},
+}};
+// `layout = plain`: nothing beside the main buttons and the wheel.
+constexpr std::string_view PLAIN_WORD = "plain";
+// More buttons of one kind than any mouse has: a typo.
+constexpr uint8_t MAX_PART = 20;
 
 enum class Kind {
     Brand,
@@ -463,6 +475,8 @@ std::expected<MouseRec, ParseError> mouse(const Block& block) {
     std::optional<std::string_view> model;
     std::optional<uint16_t> vid;
     std::optional<Support> support;
+    std::optional<Layout> places;
+    std::optional<std::pair<Hand, size_t>> hand;
     MouseRec m;
 
     for (const Field& f : block.fields) {
@@ -488,6 +502,10 @@ std::expected<MouseRec, ParseError> mouse(const Block& block) {
             e = take(f, list<uint32_t>(v, int_<uint32_t>), m.stage_dpi);
         } else if (f.key == "buttons") {
             e = take(f, int_<uint8_t>(v), m.buttons);
+        } else if (f.key == "layout") {
+            e = take(f, layout(v), places);
+        } else if (f.key == "hand") {
+            e = take(f, lookup<Hand>(HANDS, v).transform([&](Hand h) { return std::pair{h, f.line}; }), hand);
         } else {
             return std::unexpected(fail(f.line, "unknown mouse key " + std::string(f.key)));
         }
@@ -513,6 +531,17 @@ std::expected<MouseRec, ParseError> mouse(const Block& block) {
         return missing("support");
     }
     m.support = *support;
+
+    // The hand belongs to a layout: alone it draws nothing.
+    if (places) {
+        Layout l = *places;
+        if (hand) {
+            l.hand = hand->first;
+        }
+        m.layout = l;
+    } else if (hand) {
+        return std::unexpected(fail(hand->second, "hand without layout"));
+    }
     return m;
 }
 
@@ -540,6 +569,80 @@ std::optional<ParseError> check_mouse(const Data& data, const MouseRec& m, size_
 }
 
 } // namespace
+
+// `left 2, top 1, tilt`: counted parts with their number, the others
+// as bare words; `plain` alone for none.
+std::expected<Layout, std::string> layout(std::string_view v) {
+    Layout l = devices::layout::PLAIN;
+    if (v == PLAIN_WORD) {
+        return l;
+    }
+    const auto parts = list<std::string_view>(v, [](std::string_view p) -> Res<std::string_view> { return p; });
+    if (!parts) {
+        return std::unexpected(parts.error());
+    }
+    std::vector<std::string_view> seen;
+    for (const std::string_view part : *parts) {
+        const std::vector<std::string_view> words = split_ws(part);
+        const std::string_view name = words.empty() ? std::string_view{} : words[0];
+        const std::optional<std::string_view> number = words.size() > 1 ? std::optional(words[1]) : std::nullopt;
+        if (words.size() > 2 || std::ranges::find(seen, name) != seen.end()) {
+            return std::unexpected("bad or repeated layout part " + std::string(part));
+        }
+        seen.push_back(name);
+
+        const auto count = [&]() -> Res<uint8_t> {
+            if (!number) {
+                return std::unexpected(std::string(name) + " needs a number");
+            }
+            const Res<uint8_t> n = int_<uint8_t>(*number);
+            if (!n) {
+                return n;
+            }
+            if (*n == 0 || *n > MAX_PART) {
+                return std::unexpected(util::format("%.*s %u out of range", static_cast<int>(name.size()), name.data(), unsigned{*n}));
+            }
+            return n;
+        };
+        const auto flag = [&]() -> Res<bool> {
+            if (number) {
+                return std::unexpected(std::string(name) + " takes no number");
+            }
+            return true;
+        };
+        std::optional<std::string> e;
+        const auto set = [&]<class V>(Res<V> r, V& out) {
+            if (!r) {
+                e = std::move(r.error());
+                return;
+            }
+            out = *r;
+        };
+        if (name == "left") {
+            set(count(), l.left);
+        } else if (name == "right") {
+            set(count(), l.right);
+        } else if (name == "top") {
+            set(count(), l.top);
+        } else if (name == "edge") {
+            set(count(), l.edge);
+        } else if (name == "grid") {
+            set(count(), l.grid);
+        } else if (name == "tilt") {
+            set(flag(), l.tilt);
+        } else if (name == "thumbwheel") {
+            set(flag(), l.thumb_wheel);
+        } else if (name == "sniper") {
+            set(flag(), l.sniper);
+        } else {
+            return std::unexpected("unknown layout part " + std::string(part));
+        }
+        if (e) {
+            return std::unexpected(std::move(*e));
+        }
+    }
+    return l;
+}
 
 std::string ParseError::to_string() const {
     return "line " + std::to_string(line) + ": " + msg;
@@ -603,6 +706,8 @@ dpi = 100..36000 step 100
 rates = 125, 1000
 stage_dpi = 400, 800
 buttons = 14
+layout = left 2, grid 12, tilt
+hand = left
 
 [[mouse]]
 brand = acme
@@ -612,6 +717,34 @@ family = none
 support = stats-only
 dpi = 400, 800
 )";
+
+TEST(layout_is_a_list_of_parts) {
+    const auto l = layout("left 2, top 1, edge 2, grid 12, tilt, thumbwheel, sniper");
+    CHECK(l.has_value());
+    if (!l) {
+        return;
+    }
+    CHECK((std::tuple{l->left, l->right, l->top, l->edge, l->grid} == std::tuple<uint8_t, uint8_t, uint8_t, uint8_t, uint8_t>{2, 0, 1, 2, 12}));
+    CHECK(l->tilt && l->thumb_wheel && l->sniper);
+    CHECK((layout("plain") == std::expected<Layout, std::string>(devices::layout::PLAIN)));
+    for (const std::string_view bad : {"left", "left 0", "left 99", "tilt 2", "left 2, left 3", "wings 2", "left 2 3", "plain, tilt"}) {
+        CHECK(!layout(bad).has_value());
+    }
+    // The hand comes with a layout, never alone.
+    const auto data = parse(GOOD);
+    CHECK(data.has_value());
+    if (!data || data->mice.size() < 2) {
+        return;
+    }
+    const std::optional<Layout> first = data->mice[0].layout;
+    CHECK((first.transform([](const Layout& x) { return std::pair{x.grid, x.hand}; }) == std::optional(std::pair{uint8_t{12}, Hand::Left})));
+    CHECK(data->mice[1].layout == std::nullopt);
+    std::string without(GOOD);
+    const std::string_view line = "layout = left 2, grid 12, tilt\n";
+    without.erase(without.find(line), line.size());
+    const auto r = parse(without);
+    CHECK((r ? std::optional<size_t>{} : std::optional(r.error().line)) == std::optional<size_t>(20));
+}
 
 size_t line_of(std::string_view src) {
     const auto r = parse(src);

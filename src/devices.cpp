@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <tuple>
 
 #include "devices/data.hpp"
 #include "devices/internal.hpp"
@@ -148,6 +149,7 @@ std::vector<Brand> from_data(data::Data d) {
             .dpi = std::move(m.dpi),
             .rates = std::move(m.rates),
             .buttons = m.buttons,
+            .layout = m.layout,
         });
     }
 
@@ -170,6 +172,7 @@ std::vector<Brand> from_data(data::Data d) {
             .dpi = std::nullopt,
             .rates = {},
             .buttons = std::nullopt,
+            .layout = std::nullopt,
         });
     }
     return brands;
@@ -191,6 +194,7 @@ Brand other_brand() {
         .dpi = std::nullopt,
         .rates = {},
         .buttons = std::nullopt,
+        .layout = std::nullopt,
     };
     Brand b{"other", "", T::OtherBrand, false, {}, {}, {}};
     b.models.push_back(std::move(other));
@@ -222,6 +226,18 @@ bool contains(std::span<const uint16_t> s, uint16_t v) {
 }
 
 } // namespace
+
+#ifndef NDEBUG
+// Debug builds: a layout as written in the data file, e.g.
+// "left 4, top 2, sniper" (to look at the drawing of any mouse).
+std::optional<Layout> parse_layout(std::string_view text) {
+    const auto l = data::layout(text);
+    if (!l) {
+        return std::nullopt;
+    }
+    return *l;
+}
+#endif
 
 // ---- Family ---------------------------------------------------------------------
 
@@ -661,6 +677,7 @@ TEST(shared_receivers_pick_the_brand_entry) {
 
 TEST(verified_words_upgrade_named_models) {
     CHECK(util::must(by_id("logitech/marathon-m705")).support == Support::Full);
+    CHECK(util::must(by_id("logitech/m510")).support == Support::Full);
     CHECK(util::must(by_id("logitech/mx-master-3")).support == Support::Experimental);
     CHECK(util::must(by_id("razer/deathadder-v2")).support == Support::Experimental);
 }
@@ -828,6 +845,33 @@ TEST(families_by_vendor) {
     CHECK((families_for(0x1D57) == std::vector<Family>{Family::Eternico}));
     CHECK((families_for(0x258A) == std::vector<Family>{Family::Sinowealth}));
     CHECK(families_for(0x0458).empty());
+}
+
+TEST(every_model_says_where_its_buttons_are) {
+    // The one named entry that is no mouse.
+    constexpr std::string_view RECEIVER = "corsair/slipstream-receiver";
+    for (const Model& m : models()) {
+        if (m.entry != Entry::Named || m.id == RECEIVER) {
+            continue;
+        }
+        if (!m.layout) {
+            ::test::fail(__FILE__, __LINE__, (m.id + " has no layout").c_str());
+        }
+        if (!m.buttons) {
+            ::test::fail(__FILE__, __LINE__, (m.id + " has no button count").c_str());
+        }
+    }
+    // Entries that are not one model get the usual drawing.
+    CHECK(std::ranges::all_of(models(), [](const Model& m) { return m.entry == Entry::Named || !m.layout; }));
+
+    CHECK(util::must(by_id("whiteshark/lionel")).layout == std::optional(layout::GENERIC));
+    const Layout g502 = util::must(util::must(by_id("logitech/g502")).layout);
+    CHECK((std::tuple{g502.left, g502.top, g502.edge, g502.tilt, g502.sniper} == std::tuple<uint8_t, uint8_t, uint8_t, bool, bool>{2, 1, 2, true, true}));
+    const Layout naga = util::must(util::must(by_id("razer/naga-left-handed-edition-2020")).layout);
+    CHECK((std::pair{naga.grid, naga.hand} == std::pair{uint8_t{8}, Hand::Left}));
+    Layout pebble = layout::PLAIN;
+    pebble.hand = Hand::Ambi;
+    CHECK(util::must(by_id("logitech/pebble-m350")).layout == std::optional(pebble));
 }
 
 TEST(data_fills_the_new_fields) {
