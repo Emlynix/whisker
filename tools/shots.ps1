@@ -1,5 +1,5 @@
-# Screenshots of a debug build in demo mode, for comparing two builds
-# (Rust reference vs. C++ port) pixel by pixel.
+# Screenshots of a debug build in demo mode: every screen without a mouse,
+# without touching the installed app, and without taking the focus.
 #
 #   pwsh tools/shots.ps1 -Exe <whisker.exe> -Out <dir> [-Only overview,dpi]
 #
@@ -12,7 +12,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Exe,
     [Parameter(Mandatory = $true)][string]$Out,
     [string[]]$Only = @(),
-    # Unix time the demo data is built around; pass the same value for both builds.
+    # Unix time the demo data is built around; pass the same value to compare two builds.
     [long]$Now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 )
 $ErrorActionPreference = "Stop"
@@ -36,28 +36,46 @@ public class Shots {
 "@
 
 # Scene = name, WHISKER_OPEN value, config overrides, clicks (client x,y).
-$NAV = @{ overview = 134; dpi = 174; performance = 214; lighting = 254; buttons = 294; statistics = 334; settings = 489; about = 529 }
+$NAV = @{ overview = 56; dpi = 88; performance = 120; lighting = 152; buttons = 184; profiles = 216; statistics = 248; settings = 556 }
 $scenes = @(
     @{ name = "01-overview" }
-    @{ name = "02-dpi"; clicks = @(, @(100, $NAV.dpi)) }
-    @{ name = "03-performance"; clicks = @(, @(100, $NAV.performance)) }
-    @{ name = "04-lighting"; clicks = @(, @(100, $NAV.lighting)) }
-    @{ name = "05-buttons"; clicks = @(, @(100, $NAV.buttons)) }
-    @{ name = "06-buttons-action"; clicks = @(@(100, $NAV.buttons), @(600, 247)) }
-    @{ name = "07-buttons-macros"; clicks = @(@(100, $NAV.buttons), @(352, 84)) }
-    @{ name = "08-statistics"; clicks = @(, @(100, $NAV.statistics)) }
-    @{ name = "09-statistics-week"; clicks = @(@(100, $NAV.statistics), @(386, 89)) }
-    @{ name = "10-settings-general"; clicks = @(, @(100, $NAV.settings)) }
-    @{ name = "11-settings-appearance"; clicks = @(@(100, $NAV.settings), @(368, 84)) }
-    @{ name = "12-settings-mouse"; clicks = @(@(100, $NAV.settings), @(455, 84)) }
-    @{ name = "13-about"; clicks = @(, @(100, $NAV.about)) }
+    @{ name = "02-dpi"; clicks = @(, @(80, $NAV.dpi)) }
+    @{ name = "03-performance"; clicks = @(, @(80, $NAV.performance)) }
+    @{ name = "04-lighting"; clicks = @(, @(80, $NAV.lighting)) }
+    @{ name = "05-buttons"; clicks = @(, @(80, $NAV.buttons)) }
+    @{ name = "06-buttons-action"; clicks = @(@(80, $NAV.buttons), @(600, 172)) }
+    @{ name = "07-buttons-macros"; clicks = @(@(80, $NAV.buttons), @(295, 107)) }
+    @{ name = "08-statistics"; clicks = @(, @(80, $NAV.statistics)) }
+    @{ name = "09-statistics-week"; clicks = @(@(80, $NAV.statistics), @(346, 105)) }
+    @{ name = "10-settings-general"; clicks = @(, @(80, $NAV.settings)) }
+    @{ name = "11-settings-appearance"; clicks = @(@(80, $NAV.settings), @(310, 107)) }
+    @{ name = "12-settings-mouse"; clicks = @(@(80, $NAV.settings), @(392, 107)) }
+    @{ name = "13-about"; clicks = @(@(80, $NAV.settings), @(460, 107)) }
     @{ name = "14-picker"; open = "detect" }
     @{ name = "15-picker-list"; open = "detect-list" }
     @{ name = "16-picker-none"; open = "detect-none" }
     @{ name = "17-overview-light"; cfg = @{ theme = "light" } }
     @{ name = "18-overview-sk"; cfg = @{ lang = "sk" } }
-    @{ name = "19-dpi-ja"; cfg = @{ lang = "ja"; theme = "dracula" }; clicks = @(, @(100, $NAV.dpi)) }
+    @{ name = "19-dpi-ja"; cfg = @{ lang = "ja"; theme = "dracula" }; clicks = @(, @(80, $NAV.dpi)) }
     @{ name = "20-overview-m705"; cfg = @{ device = "logitech/auto" } }
+    @{ name = "21-profiles"; clicks = @(, @(80, $NAV.profiles)) }
+    @{ name = "23-profiles-rename"; clicks = @(@(80, $NAV.profiles), @(659, 148)) }
+    @{ name = "25-profiles-app"; clicks = @(@(80, $NAV.profiles), @(607, 400)) }
+    @{ name = "26-profiles-sk"; cfg = @{ lang = "sk" }; clicks = @(, @(80, $NAV.profiles)) }
+    @{ name = "40-tui-profiles-sk"; cfg = @{ tui = "1"; lang = "sk" }; clicks = @(, @(80, 195)) }
+    @{ name = "22-overlay"; clicks = @(, @(80, 326)) }
+    @{ name = "24-settings-language"; clicks = @(@(80, $NAV.settings), @(490, 456)) }
+    # Text mode: the menu is rows of the grid.
+    @{ name = "30-tui-overview"; cfg = @{ tui = "1" } }
+    @{ name = "31-tui-dpi"; cfg = @{ tui = "1" ; theme = "light" }; clicks = @(, @(80, 123)) }
+    @{ name = "32-tui-performance"; cfg = @{ tui = "1" }; clicks = @(, @(80, 141)) }
+    @{ name = "33-tui-lighting"; cfg = @{ tui = "1" }; clicks = @(, @(80, 159)) }
+    @{ name = "34-tui-buttons"; cfg = @{ tui = "1" }; clicks = @(, @(80, 177)) }
+    @{ name = "35-tui-statistics"; cfg = @{ tui = "1" }; clicks = @(, @(80, 213)) }
+    @{ name = "36-tui-profiles"; cfg = @{ tui = "1" }; clicks = @(, @(80, 195)) }
+    @{ name = "39-tui-profiles-rename"; cfg = @{ tui = "1" }; clicks = @(@(80, 195), @(417, 177)) }
+    @{ name = "37-tui-overlay"; cfg = @{ tui = "1" }; clicks = @(, @(80, 249)) }
+    @{ name = "38-tui-settings"; cfg = @{ tui = "1" }; clicks = @(, @(80, 555)) }
 )
 
 function New-DemoData([string]$dir, [hashtable]$overrides) {
@@ -72,6 +90,9 @@ function New-DemoData([string]$dir, [hashtable]$overrides) {
         device = "whiteshark/lionel"; device_usb = ""; stage = "0"; setup_asked = "1"
         theme = "tokyo"; lang = "en"; ignored_mice = ""
         update_check = "0"; update_checked = "$Now"; update_skip = ""; update_notified = ""
+        # Three profiles, the second active; the third swaps Back and Forward.
+        profile = "1"; "profile0.device" = "whiteshark/lionel"; "profile1.name" = "FPS"; "profile2.name" = "Desktop"
+        "profile2.buttons" = "100100,100200,100400,101000,100800,400100"; "profile1.app" = "game.exe"; auto_profiles = "1"
     }
     foreach ($k in $overrides.Keys) { $cfg[$k] = $overrides[$k] }
     Set-Content "$dir/config.txt" ($cfg.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -Encoding utf8NoBOM
