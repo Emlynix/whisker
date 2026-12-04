@@ -1,14 +1,17 @@
 #!/bin/bash
-# Compiles the given sources with GCC on Linux and runs their tests.
+# Compiles the given sources with Zig's C++ compiler and runs their tests,
+# while the whole app does not build yet. Git Bash on Windows, bash on Linux.
 #
 #   bash tools/check.sh src/keys.cpp src/theme.cpp        build + run tests
 #   SYNTAX=1 bash tools/check.sh src/a.hpp src/b.cpp      compile only
 #   NAME=mine bash tools/check.sh src/keys.cpp -- theme   own build dir, test filter
 #
-# Objects go to ~/whisker_c-build/<NAME> (the Windows drive is slow from WSL).
+# Pass every `.cpp` the test binary needs to link. Objects go to
+# ~/whisker-check/<NAME>, so parallel runs need different names.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
-dir="$HOME/whisker_c-build/${NAME:-default}"
+dir="$HOME/whisker-check/${NAME:-default}"
+zig="$(command -v zig || echo "$HOME/zig/zig")"
 rm -rf "$dir"; mkdir -p "$dir"
 
 files=(); args=()
@@ -19,16 +22,28 @@ done
 [ ${#files[@]} -gt 0 ] || { echo "no files given"; exit 2; }
 [ -n "${SYNTAX:-}" ] || files+=("tests/test_main.cpp")
 
-flags="-std=c++23 -fno-exceptions -fno-rtti -Wall -Wextra -O0 -DWHISKER_TESTS -DWHISKER_VERSION=\"0.9.0\" -I$root/src -I$root/build/gen $(pkg-config --cflags gtk+-3.0)"
-compile() { # $1 = source; headers compile as their own unit
-    obj="$dir/$(echo "$1" | tr '/.' '__').o"
-    mode="-c -o $obj"; [ -n "${SYNTAX:-}" ] && mode="-fsyntax-only"
-    g++ $flags -x c++ $mode "$root/$1" || echo "$1" >> "$dir/failed"
+version="$(grep -m1 '\.version' "$root/build.zig.zon" | cut -d'"' -f2)"
+flags="-std=c++23 -fno-exceptions -fno-rtti -Wall -Wextra -Wno-c23-extensions -O0 -DWHISKER_TESTS -DWHISKER_VERSION=\"$version\" -I$root/src --embed-dir=$root"
+case "$(uname -s)" in
+    Linux)
+        flags="$flags $(pkg-config --cflags gtk+-3.0)"
+        libs="$(pkg-config --libs gtk+-3.0)"
+        exe="$dir/tests" ;;
+    *)
+        flags="$flags -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DUNICODE -D_UNICODE"
+        libs="$(sed -n '/^const WINDOWS_LIBS/,/^};/p' "$root/build.zig" | grep -o '"[a-z0-9]*"' | tr -d '"' | sed 's/^/-l/' | tr '\n' ' ')"
+        exe="$dir/tests.exe" ;;
+esac
+
+compile() { # $1 = source; a header becomes a unit through a wrapper
+    stem="$dir/$(echo "$1" | tr '/.' '__')"
+    echo "#include \"$1\"" > "$stem.cpp"
+    "$zig" c++ $flags -I"$root" -c -o "$stem.o" "$stem.cpp" || echo "$1" >> "$dir/failed"
 }
-export -f compile; export dir root flags SYNTAX
+export -f compile; export dir root flags zig SYNTAX
 printf '%s\n' "${files[@]}" | xargs -P "$(nproc)" -I{} bash -c 'compile {}'
 [ ! -f "$dir/failed" ] || { echo "BUILD FAILED: $(tr '\n' ' ' < "$dir/failed")"; exit 1; }
 [ -z "${SYNTAX:-}" ] || { echo "syntax ok"; exit 0; }
 
-g++ -o "$dir/tests" "$dir"/*.o $(pkg-config --libs gtk+-3.0) -ldl -lpthread || { echo "LINK FAILED"; exit 1; }
-"$dir/tests" "${args[@]}"
+"$zig" c++ -o "$exe" "$dir"/*.o $libs || { echo "LINK FAILED"; exit 1; }
+"$exe" "${args[@]}"

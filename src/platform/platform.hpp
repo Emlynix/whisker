@@ -145,6 +145,7 @@
 #include <utility>
 #include <vector>
 
+#include "util.hpp"
 #include "gfx.hpp"
 #include "tray.hpp"
 
@@ -376,7 +377,7 @@ bool create(std::string_view title, float w, float h, ::shell::Hooks hooks);
 void run();
 
 // Runs `f` on the UI thread (callable from any thread).
-void post(std::move_only_function<void()> f);
+void post(util::Job f);
 
 void invalidate();
 
@@ -425,7 +426,7 @@ void set_tray_profiles(std::span<const std::string> names, size_t active);
 // `done` gets the chosen path, or `None` if it was cancelled, on the UI
 // thread.
 void ask_file(::shell::FileAsk ask, std::string_view title, std::string_view name, std::string_view ext,
-              std::move_only_function<void(std::optional<std::filesystem::path>)> done);
+              util::MoveFn<void(std::optional<std::filesystem::path>)> done);
 
 // System notification from the tray icon; a click on it opens the window.
 void notify(std::string_view title, std::string_view text);

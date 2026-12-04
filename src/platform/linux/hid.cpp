@@ -71,7 +71,7 @@ constexpr uint64_t NR_GET_FEATURE = 0x07;
 // udev rule granting the seat user the catalogue vendors' hidraw nodes
 // and mouse evdev nodes (`TAG+="uaccess"`).
 constexpr unsigned char RULES_BYTES[] = {
-#include "embed_udev_rules.inc"
+#embed "bundle/linux/70-whisker.rules"
 };
 const std::string_view RULES(reinterpret_cast<const char*>(RULES_BYTES), sizeof RULES_BYTES);
 constexpr std::string_view RULES_NAME = "70-whisker.rules";

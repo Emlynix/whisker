@@ -281,6 +281,71 @@ private:
     bool closed_ = false;
 };
 
+// Rust `Box<dyn FnOnce(A) -> R + Send>`: a callable that owns what it
+// captured and can only be moved. `std::move_only_function` is missing
+// in libc++.
+//
+//   util::Job job = [file = std::move(file)] { save(file); };
+//   job();
+template <typename Sig>
+class MoveFn;
+
+template <typename R, typename... Args>
+class MoveFn<R(Args...)> {
+  public:
+    MoveFn() = default;
+
+    template <typename F>
+        requires(!std::is_same_v<std::decay_t<F>, MoveFn>)
+    MoveFn(F&& f) : target_(new std::decay_t<F>(std::forward<F>(f))), call_(&call<std::decay_t<F>>), drop_(&drop<std::decay_t<F>>) {}
+
+    MoveFn(MoveFn&& other) noexcept : target_(other.target_), call_(other.call_), drop_(other.drop_) { other.target_ = nullptr; }
+
+    MoveFn& operator=(MoveFn&& other) noexcept {
+        if (this == &other) {
+            return *this;
+        }
+        reset();
+        target_ = std::exchange(other.target_, nullptr);
+        call_ = other.call_;
+        drop_ = other.drop_;
+        return *this;
+    }
+
+    MoveFn(const MoveFn&) = delete;
+    MoveFn& operator=(const MoveFn&) = delete;
+
+    ~MoveFn() { reset(); }
+
+    explicit operator bool() const { return target_ != nullptr; }
+
+    R operator()(Args... args) { return call_(target_, std::forward<Args>(args)...); }
+
+  private:
+    template <typename F>
+    static R call(void* target, Args... args) {
+        return (*static_cast<F*>(target))(std::forward<Args>(args)...);
+    }
+
+    template <typename F>
+    static void drop(void* target) {
+        delete static_cast<F*>(target);
+    }
+
+    void reset() {
+        if (target_ != nullptr) {
+            drop_(target_);
+        }
+        target_ = nullptr;
+    }
+
+    void* target_ = nullptr;
+    R (*call_)(void*, Args...) = nullptr;
+    void (*drop_)(void*) = nullptr;
+};
+
+using Job = MoveFn<void()>;
+
 } // namespace util
 
 // ---- UTF-8 ------------------------------------------------------------------

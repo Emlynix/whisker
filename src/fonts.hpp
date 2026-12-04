@@ -16,7 +16,7 @@ inline constexpr std::string_view UI_FAMILY = "Inter";
 inline constexpr std::string_view MONO_FAMILY = "JetBrains Mono";
 
 // File name (for backends that load fonts from disk) and content
-// (`build/gen/embed_*_ttf.inc`).
+// (`#embed`).
 extern const std::array<std::pair<std::string_view, std::span<const uint8_t>>, 5> FILES;
 
 } // namespace fonts

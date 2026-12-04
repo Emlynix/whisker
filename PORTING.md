@@ -17,7 +17,7 @@ src/platform/mod.rs                src/platform/platform.hpp   (the contract)
 src/platform/windows/x.rs          src/platform/windows/x.cpp  (implements platform.hpp)
 src/platform/linux/x.rs            src/platform/linux/x.cpp
 #[cfg(test)] mod tests { .. }      bottom of the same .cpp, inside #ifdef WHISKER_TESTS
-include_str!("../data/mice.toml")  generated header (CMake), see data/
+include_str!("../data/mice.toml")  #embed "data/mice.toml"
 ```
 
 Includes are relative to `src/`: `#include "hid_link.hpp"`,
@@ -34,7 +34,7 @@ Includes are relative to `src/`: `#include "hid_link.hpp"`,
   `<locale>` (binary size). Format with `snprintf` or `util::fill`.
 - Windows headers only inside `src/platform/windows/*.cpp`; GTK/Linux
   headers only inside `src/platform/linux/*.cpp`. Everything else is
-  portable and must compile with MSVC, GCC and MinGW.
+  portable.
 - `#ifndef NDEBUG` is `cfg(debug_assertions)`; `#ifdef _WIN32` is
   `cfg(windows)`; `#ifdef __linux__` is `cfg(target_os = "linux")`.
 
@@ -127,24 +127,29 @@ Build and run the tests of chosen files (they are compiled together with
 `tests/test_main.cpp` and `-DWHISKER_TESTS`):
 
 ```
-pwsh tools/check.ps1 src/keys.cpp src/theme.cpp          # MSVC
-wsl -e bash tools/check.sh src/keys.cpp src/theme.cpp     # GCC, Linux
+bash tools/check.sh src/keys.cpp src/theme.cpp            # Windows (Git Bash)
+wsl -e bash tools/check.sh src/keys.cpp src/theme.cpp     # Linux
+NAME=mine bash tools/check.sh src/keys.cpp -- theme       # own build dir, test filter
+SYNTAX=1 bash tools/check.sh src/a.hpp src/b.cpp          # compile only
 ```
 
-Pass every `.cpp` the test binary needs to link. `tools/check.ps1 -Syntax
-src/a.hpp src/b.cpp` only checks that the files compile.
+Pass every `.cpp` the test binary needs to link. Once the whole app
+builds: `zig build test` (see `build.zig`).
+
+The only compiler is Zig's (`zig c++`: Clang with libc++), for both
+systems. libc++ has no `std::move_only_function`: use `util::MoveFn<R(A)>`
+(`util::Job` for `void()`).
 
 ## Generated and converted files
 
-- `build/gen/embed_*.inc` (made by CMake, `tools/embed.cmake`): the bytes
-  of `data/mice.toml`, `src/devices/snapshot.txt`,
-  `bundle/linux/70-whisker.rules`, `assets/icon.ico` and the five
-  `assets/fonts/*.ttf` (`embed_inter_regular_ttf.inc`, …). Use them where
-  Rust has `include_str!` / `include_bytes!`:
+- Where Rust has `include_str!` / `include_bytes!`, use `#embed` with
+  the path from the repository root (`data/mice.toml`,
+  `src/devices/snapshot.txt`, `bundle/linux/70-whisker.rules`,
+  `assets/icon.ico`, `assets/fonts/*.ttf`):
 
   ```cpp
   constexpr unsigned char MICE_BYTES[] = {
-  #include "embed_mice_toml.inc"
+  #embed "data/mice.toml"
   };
   const std::string_view MICE(reinterpret_cast<const char*>(MICE_BYTES), sizeof MICE_BYTES);
   ```
@@ -155,7 +160,7 @@ src/a.hpp src/b.cpp` only checks that the files compile.
   generated from Rust's `i18n.rs` by
   `python tools/i18n_convert.py --git ../whisker master`. `i18n.cpp`
   includes the tables; never edit either by hand, re-run the script.
-- `WHISKER_VERSION` (a string literal define) is `env!("CARGO_PKG_VERSION")`.
+- `WHISKER_VERSION` (a string literal define, from `build.zig.zon`) is `env!("CARGO_PKG_VERSION")`.
 
 ## Conventions fixed by the headers
 

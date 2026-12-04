@@ -222,7 +222,7 @@ void count(Presses presses, uint64_t travel);
 Live live();
 
 // Runs `f` on the UI thread. From any thread.
-void on_ui(std::move_only_function<void()> f);
+void on_ui(util::Job f);
 
 // Asks for a new frame of the window. UI thread only; from another
 // thread: `on_ui(redraw)`.
@@ -299,7 +299,7 @@ public:
     // `scale` physical pixels to a DIP. Returns its pixels: B, G, R, A
     // bytes with the alpha multiplied in, rows from the top; valid until
     // the next `render`.
-    std::optional<std::span<const uint8_t>> render(uint32_t w, uint32_t h, float scale, std::move_only_function<void(Paint&)> draw);
+    std::optional<std::span<const uint8_t>> render(uint32_t w, uint32_t h, float scale, util::MoveFn<void(Paint&)> draw);
 
 private:
     explicit Canvas(::platform::gfx::Gfx gfx) : gfx_(std::move(gfx)) {}

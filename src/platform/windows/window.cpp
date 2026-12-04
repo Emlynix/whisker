@@ -59,7 +59,7 @@ thread_local bool BORROWED = false;
 
 std::atomic<HWND> HWND_MAIN{nullptr};
 std::mutex QUEUE_LOCK;
-std::vector<std::move_only_function<void()>> QUEUE;
+std::vector<util::Job> QUEUE;
 std::atomic<UINT> TASKBAR_CREATED{0};
 
 HWND hwnd() {
@@ -305,7 +305,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_WAKE: {
-        std::vector<std::move_only_function<void()>> jobs;
+        std::vector<util::Job> jobs;
         {
             const std::lock_guard lock(QUEUE_LOCK);
             jobs = std::exchange(QUEUE, {});
@@ -373,7 +373,7 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 // Runs `f` on the UI thread (callable from any thread).
-void post(std::move_only_function<void()> f) {
+void post(util::Job f) {
     {
         const std::lock_guard lock(QUEUE_LOCK);
         QUEUE.push_back(std::move(f));

@@ -43,7 +43,7 @@ namespace {
 constexpr const char* SNAPSHOT_VAR = "WHISKER_SNAPSHOT";
 #endif
 constexpr unsigned char ICON_BYTES[] = {
-#include "embed_icon_ico.inc"
+#embed "assets/icon.ico"
 };
 // Primary (left) mouse button in GDK numbering.
 constexpr guint BUTTON_PRIMARY = 1;
@@ -129,7 +129,7 @@ auto with_ui(F f) {
 }
 
 // One closure handed to `post`.
-using Posted = std::move_only_function<void()>;
+using Posted = util::Job;
 
 gboolean run_posted(gpointer data) {
     (*static_cast<Posted*>(data))();
@@ -449,7 +449,7 @@ void on_notification_click() {
 
 } // namespace
 
-void post(std::move_only_function<void()> f) {
+void post(util::Job f) {
     g_main_context_invoke_full(nullptr, G_PRIORITY_DEFAULT_IDLE, run_posted, new Posted(std::move(f)), drop_posted);
 }
 

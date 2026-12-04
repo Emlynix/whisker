@@ -49,7 +49,7 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 13> OLD_IDS 
 
 // The catalogue file, embedded at build time; order = picker order.
 constexpr unsigned char MICE_BYTES[] = {
-#include "embed_mice_toml.inc"
+#embed "data/mice.toml"
 };
 const std::string_view MICE(reinterpret_cast<const char*>(MICE_BYTES), sizeof MICE_BYTES);
 
@@ -841,7 +841,7 @@ TEST(data_fills_the_new_fields) {
 
 // Pinned text form of the whole catalogue.
 constexpr unsigned char SNAPSHOT_BYTES[] = {
-#include "embed_snapshot_txt.inc"
+#embed "src/devices/snapshot.txt"
 };
 const std::string_view SNAPSHOT(reinterpret_cast<const char*>(SNAPSHOT_BYTES), sizeof SNAPSHOT_BYTES);
 constexpr const char* SNAPSHOT_PATH = "src/devices/snapshot.txt";
@@ -910,7 +910,7 @@ TEST(versions_and_sensors) {
 
 // Linux udev rule shipped with the app: hidraw access per vendor.
 constexpr unsigned char UDEV_BYTES[] = {
-#include "embed_udev_rules.inc"
+#embed "bundle/linux/70-whisker.rules"
 };
 const std::string_view UDEV_RULES(reinterpret_cast<const char*>(UDEV_BYTES), sizeof UDEV_BYTES);
 
