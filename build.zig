@@ -80,6 +80,12 @@ fn shell(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.
     m.addIncludePath(b.path("src"));
     m.addEmbedPath(b.path(""));
     m.addCMacro("WHISKER_VERSION", b.fmt("\"{s}\"", .{VERSION}));
+    // `#ifndef NDEBUG` is Rust's cfg(debug_assertions): the demo and
+    // test switches exist in debug builds only. Zig leaves NDEBUG out
+    // of ReleaseSafe, which would ship them.
+    if (optimize != .debug) {
+        m.addCMacro("NDEBUG", "1");
+    }
 
     if (target.result.os.tag == .windows) {
         for ([_][]const u8{ "NOMINMAX", "WIN32_LEAN_AND_MEAN", "UNICODE", "_UNICODE" }) |name| {

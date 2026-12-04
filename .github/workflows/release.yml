@@ -63,6 +63,11 @@ jobs:
           .zig/zig build -Doptimize=ReleaseSmall -Dtarget=${{ matrix.target }}
           mkdir dist && cp "${{ matrix.built }}" "dist/${{ matrix.asset }}"
 
+      # The demo and test switches belong to debug builds only.
+      - name: No debug switches in the release file
+        run: |
+          ! grep -a -q -e WHISKER_DEMO -e WHISKER_OPEN "dist/${{ matrix.asset }}"
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
