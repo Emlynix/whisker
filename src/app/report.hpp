@@ -1,8 +1,9 @@
 // "Help add your mouse" report: what the OS and the read-only driver
 // probe tell about one connected mouse, as Markdown for a public GitHub
-// issue. Built in English (`i18n::with_lang`). Private by construction:
-// no serial numbers, no paths, Bluetooth address masked to its last two
-// bytes.
+// issue or for sending to the developers. Built in English
+// (`i18n::with_lang`). Private by construction: no serial numbers, no
+// paths, and of a Bluetooth mouse neither the address nor the name (the
+// owner names it in the OS, often after themselves).
 //
 //   ### Mouse report: <product> (VID:PID)     header, system, catalogue
 //   #### HID collections                     one table row per collection
@@ -58,6 +59,10 @@ std::string usb_id(const hid_link::DeviceInfo& d);
 std::string title(const hid_link::DeviceInfo& d);
 
 std::string_view transport(hid_link::Transport t);
+
+// The device as the report may show it: a Bluetooth mouse without the
+// name and address the OS knows it by.
+hid_link::DeviceInfo public_(const hid_link::DeviceInfo& d);
 
 // The whole report as Markdown.
 std::string text(const Input& i);

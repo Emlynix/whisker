@@ -9,6 +9,8 @@
 // app/internal.hpp (app*.cpp only).
 #pragma once
 
+#include "log.hpp"
+
 namespace app {
 
 enum class StartMode {
@@ -17,6 +19,6 @@ enum class StartMode {
 };
 
 // Creates the window, starts the services and runs the event loop until quit.
-void run(StartMode mode);
+void run(StartMode mode, ::log_::Last last);
 
 } // namespace app

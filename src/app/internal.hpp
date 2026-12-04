@@ -8,8 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -18,10 +20,12 @@
 #include <vector>
 
 #include "app.hpp"
+#include "app/profiles.hpp"
 #include "app/updater.hpp"
 #include "app/verify.hpp"
 #include "devices.hpp"
 #include "drivers/drivers.hpp"
+#include "feedback.hpp"
 #include "hid_link.hpp"
 #include "i18n.hpp"
 #include "mouse.hpp"
@@ -40,6 +44,10 @@ using Instant = std::chrono::steady_clock::time_point;
 
 inline constexpr uint64_t DAY_SECS = 24 * 3600;
 inline constexpr std::string_view SITE_URL = "https://whisker.emlynix.com";
+
+// Looks up the app in focus, for profiles that follow it.
+inline constexpr size_t TIMER_APP = 9;
+inline constexpr uint32_t APP_MS = 1000;
 
 // DPI and rate to put back after the checks, re-sent while a reading
 // still differs (a command is lost while the driver reopens).
@@ -60,6 +68,8 @@ struct Wizard {
     std::optional<::app::verify::Verify> verify;
     // Result lines of finished checks.
     std::vector<std::string> checks;
+    // Number of the send started from this dialog, to know its answer.
+    std::optional<uint64_t> send;
     // The report as copied or sent.
     std::string text;
 };
@@ -79,9 +89,24 @@ struct Macro {
     bool operator==(const Macro&) const = default;
 };
 
+// A deleted profile and where it was. Rust `Undo::Profile(usize, store::Profile)`.
+struct Profile {
+    size_t at;
+    ::store::Profile profile;
+    bool operator==(const Profile&) const = default;
+};
+
 } // namespace undo
 
-using Undo = std::variant<undo::Buttons, undo::Macro>;
+using Undo = std::variant<undo::Buttons, undo::Macro, undo::Profile>;
+
+// Private enums of app/profiles.rs that `Controller` methods take; defined
+// in app/profiles.cpp. Rust `profiles::Seed` (what a new profile starts
+// from) and `profiles::Scope` (which profiles an export takes).
+namespace profiles {
+enum class Seed;
+enum class Scope;
+} // namespace profiles
 
 // Direction of Tab focus.
 enum class Step {
@@ -115,7 +140,8 @@ struct Controller {
     std::optional<Instant> last_step;
     // Identity of the opened configuration interface.
     std::optional<::hid_link::DeviceInfo> device_info;
-    // Mice found by the last detection.
+    // Mice found by the last scan or detection. The detect dialog opens
+    // with these and a scan puts the fresh list in.
     std::vector<::hid_link::DeviceInfo> mice;
     // Identity reported by a driver-based mouse.
     std::optional<::drivers::Ident> ident;
@@ -146,13 +172,30 @@ struct Controller {
     // Values the guided checks must see back on the mouse.
     std::optional<Restore> restore;
     ::app::updater::Updates updates;
+    // When the app started: the clock of the animations.
+    Instant started;
+    // Number of the last report sent; a send in flight carries it.
+    uint64_t send_seq;
+    // One report is on its way: no second one until it is answered.
+    bool send_busy;
+    // A file dialog of the profiles is open: no second one over it.
+    bool asking_file;
+    // The timer that looks up the app in focus runs.
+    bool app_watch;
+    // The app in focus at the last look.
+    std::optional<std::string> front;
 
     // ---- app.rs -------------------------------------------------------------
 
     void show();
+    void sync_fx_timer();
+    void animate();
+    void toggle_tui();
+    void toggle_fx(::view::Act a);
     void on_hidden();
     void on_focus_lost();
     void on_act(::view::Act a);
+    void publish_live() const;
     // Which dialogs are open, to notice one opening or closing.
     std::tuple<bool, bool, bool, std::optional<::view::Dialog>, std::optional<::view::ReportStep>> overlay() const;
     void act(::view::Act a);
@@ -182,11 +225,16 @@ struct Controller {
     void close_offer();
     void switch_to_offer();
     void ignore_offer();
+    void open_detect_scan();
+    void open_refetching();
+    void open_searching();
+    void refresh_detect(std::span<const ::hid_link::DeviceInfo> mice);
     void open_detect(std::vector<::hid_link::DeviceInfo> mice);
     void detect_pick(::view::Act a);
     void choose_device();
     void cancel_detect();
     void apply_device(std::string choice, std::optional<std::pair<uint16_t, uint16_t>> usb);
+    bool auto_switch(std::span<const ::hid_link::DeviceInfo> mice, std::optional<std::span<const std::string>> seen);
     void refresh_device();
     MouseFacts facts() const;
     ::view::DeviceView device_view() const;
@@ -200,6 +248,10 @@ struct Controller {
     void copy_report();
     void open_issue();
     void report_note(std::string_view note);
+    void show_log();
+    void send_report();
+    void on_sent(uint64_t seq, std::expected<std::string, ::feedback::Fail> sent);
+    void copy_report_id();
     void start_checks();
     void answer_check(::view::Answer a);
     void cancel_checks();
@@ -245,6 +297,29 @@ struct Controller {
     void set_period(size_t i);
     void refresh_stats();
 
+    // ---- app/profiles.rs ----------------------------------------------------
+
+    void sync_profiles();
+    void profile_act(::view::Act a);
+    void sync_app_watch();
+    void watch_app();
+    void put_to_work(size_t i);
+    void settle_profile();
+    void toggle_auto();
+    void pick_app(size_t i);
+    void assign_app(std::string_view app);
+    void switch_profile(size_t row);
+    void add_profile(profiles::Seed seed);
+    void delete_profile();
+    void leave_layout();
+    void layout_changed();
+    bool rename_key(uint16_t vk, ::shell::Mods m);
+    bool end_rename();
+    void export_profiles(profiles::Scope scope);
+    void on_export(std::optional<std::filesystem::path> path, std::string_view text);
+    void import_profiles();
+    void on_import(std::optional<std::filesystem::path> path);
+
     // ---- app/updater.rs -----------------------------------------------------
 
     // Timer and start: checks once a day while switched on.
@@ -262,9 +337,5 @@ struct Controller {
 // Runs `f` on the UI thread from any thread (skipped if the controller is
 // busy there). Rust `post(impl FnOnce(&mut Controller) + Send)`.
 void post(std::function<void(Controller&)> f);
-
-// "Bluetooth LE · B6:6B:18:D7:1E:00" -> "Bluetooth LE · XX:XX:XX:XX:1E:00";
-// other values unchanged.
-std::string mask_address(std::string_view value);
 
 } // namespace app

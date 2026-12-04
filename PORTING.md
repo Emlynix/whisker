@@ -11,6 +11,8 @@ order of operations, same comments.
 Rust                               C++
 src/foo.rs                         src/foo.hpp + src/foo.cpp
 src/foo/bar.rs                     src/foo/bar.hpp + src/foo/bar.cpp
+src/lib.rs                         src/whisker.hpp + src/whisker.cpp  (namespace whisker)
+src/main.rs                        src/main.cpp
 src/platform/mod.rs                src/platform/platform.hpp   (the contract)
 src/platform/windows/x.rs          src/platform/windows/x.cpp  (implements platform.hpp)
 src/platform/linux/x.rs            src/platform/linux/x.cpp
@@ -168,6 +170,19 @@ The headers in `src/` are the contract; implement against them.
 - Methods of plain enums are free functions in a snake_case namespace
   (`polling_rate::hz(r)`, `gfx::size::px(s)`) or plain functions
   (`view::nav(page)`, `i18n::code(lang)`).
+- Trait objects: a Rust `trait` used as `Box<dyn Trait>` / `&mut dyn
+  Trait` is an abstract class with pure virtual methods and a virtual
+  destructor; `Box<dyn Trait>` is `std::unique_ptr<Trait>`, `&mut dyn
+  Trait` is `Trait&`. Calls go through the vtable only, so no RTTI is
+  needed; never downcast. Example: `edition::Edition`.
+- Generic traits used only for static dispatch (`Hidpp<W: Wire>`) are
+  a C++20 `concept` plus a class template; the members are defined in
+  the module's `.cpp` and explicitly instantiated there.
+- Private items that the ported `#[cfg(test)]` tests reach are opened
+  to a test struct with `friend struct XTest;` inside
+  `#ifdef WHISKER_TESTS`; never widen them to `public`.
+- Rust `crate::log` is `namespace log_` (`::log` is `<cmath>`'s); the
+  `log!` macro is the printf-style `log_::log(fmt, ...)`.
 - Rust `Type::new()` is `Type::new_()`; names clashing with a method or
   keyword end in `_`; private fields of classes end in `_`.
 - Inside `namespace platform`, write other modules from the global

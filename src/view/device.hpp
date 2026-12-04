@@ -68,8 +68,11 @@ enum class Pane {
     Models,
 };
 
-// Step of the dialog: the detected mice, or the whole catalogue.
+// Step of the dialog: the mice still being listed, the detected mice,
+// or the whole catalogue.
 enum class DetectStep {
+    // Listing the mice runs on its thread; nothing to choose yet.
+    Searching,
     Found,
     List,
 };
@@ -96,6 +99,8 @@ struct Detect {
     size_t model_top;
     // Arrow keys were used: outline the list they move in.
     bool keys;
+    // A scan is listing the mice again: the rows shown are the last list.
+    bool refetching;
 
     bool operator==(const Detect&) const = default;
 };
