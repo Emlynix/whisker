@@ -126,7 +126,7 @@ fn finish(b: *std.Build, exe: *std.Build.Step.Compile) void {
     const commas = b.fmt("{s},{s},{s},0", .{ parts.next().?, parts.next().?, parts.next().? });
     exe.root_module.addWin32ResourceFile(.{
         .file = b.path(RC),
-        .flags = &.{ b.fmt("/DVERSION_COMMAS={s}", .{commas}), b.fmt("/DVERSION_TEXT=\\\"{s}\\\"", .{VERSION}) },
+        .flags = &.{ b.fmt("/DVERSION_COMMAS={s}", .{commas}), b.fmt("/DVERSION_TEXT=\"{s}\"", .{VERSION}) },
     });
     exe.subsystem = .windows;
 }
