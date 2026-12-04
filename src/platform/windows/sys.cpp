@@ -54,6 +54,43 @@ bool dark_mode() {
     return !(r == 0 && value == 1);
 }
 
+// File name of the program whose window is in focus, e.g. "game.exe".
+// `None` when no window is, or its process may not be asked (a program
+// run as administrator).
+std::optional<std::string> foreground_app() {
+    // Room for the program's full path, in UTF-16 units.
+    constexpr DWORD PATH_CHARS = 1024;
+
+    wchar_t path[PATH_CHARS] = {};
+    DWORD len = PATH_CHARS;
+    const HWND window = GetForegroundWindow();
+    if (window == nullptr) {
+        return std::nullopt;
+    }
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr) {
+        return std::nullopt;
+    }
+    const BOOL found = QueryFullProcessImageNameW(process, 0, path, &len);
+    CloseHandle(process);
+    if (found == 0) {
+        return std::nullopt;
+    }
+
+    const std::filesystem::path full = win::to_path(win::narrow(std::wstring_view(path, std::min(len, PATH_CHARS))));
+    if (!full.has_filename()) {
+        return std::nullopt;
+    }
+    return win::display(full.filename());
+}
+
+// Windows always tells which window is in focus.
+bool foreground_known() {
+    return true;
+}
+
 // Opens an `http(s)` link in the default browser; other schemes are refused
 // so a crafted string can never start a program.
 bool open_url(std::string_view url) {

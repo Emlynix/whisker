@@ -6,7 +6,7 @@
 #include <system_error>
 #include <vector>
 
-#include "main.hpp"
+#include "whisker.hpp"
 #include "platform/windows/internal.hpp"
 #include "util.hpp"
 

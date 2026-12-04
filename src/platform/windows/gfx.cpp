@@ -1,5 +1,6 @@
 // Drawing driver over Direct2D + DirectWrite (both ship with Windows).
 // Works in device-independent pixels; the render target handles DPI.
+#include "fonts.hpp"
 #include "gfx.hpp"
 
 #include "platform/windows/internal.hpp"
@@ -7,9 +8,11 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwrite_1.h>
+#include <dwrite_3.h>
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <tuple>
 #include <vector>
 
@@ -28,10 +31,12 @@ using ::gfx::Size;
 using ::gfx::Weight;
 using win::Com;
 
-// Windows 11 UI font in its optical cuts; Windows 10 has only Segoe UI.
-constexpr const wchar_t* FONT_TEXT = L"Segoe UI Variable Text";
-constexpr const wchar_t* FONT_DISPLAY = L"Segoe UI Variable Display";
-constexpr const wchar_t* FONT_FALLBACK = L"Segoe UI";
+// The bundled families (`::fonts`), and the system ones used when
+// they cannot be loaded (Windows 10 before 1703).
+constexpr const wchar_t* FONT_UI = L"Inter";
+constexpr const wchar_t* FONT_MONO = L"JetBrains Mono";
+constexpr const wchar_t* FALLBACK_UI = L"Segoe UI";
+constexpr const wchar_t* FALLBACK_MONO = L"Consolas";
 constexpr const wchar_t* LOCALE = L"sk-SK";
 constexpr float BASE_DPI = 96.0f;
 
@@ -48,21 +53,135 @@ D2D1_POINT_2F pt(float x, float y) {
     return D2D1_POINT_2F{x, y};
 }
 
-// `name` if the system has that font family, else Segoe UI.
-const wchar_t* family_or_fallback(IDWriteFactory* dw, const wchar_t* name) {
-    Com<IDWriteFontCollection> fonts;
-    if (FAILED(dw->GetSystemFontCollection(fonts.put(), FALSE))) {
-        return FONT_FALLBACK;
+// The bundled fonts as a DirectWrite collection, read straight from
+// the exe's memory; `None` where the system cannot do that.
+Com<IDWriteFontCollection> bundled_fonts(IDWriteFactory* dw) {
+    Com<IDWriteFactory5> dw5;
+    if (FAILED(dw->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(dw5.put())))) {
+        return {};
     }
-    if (!fonts) {
-        return FONT_FALLBACK;
+    Com<IDWriteInMemoryFontFileLoader> loader;
+    if (FAILED(dw5->CreateInMemoryFontFileLoader(loader.put())) || FAILED(dw5->RegisterFontFileLoader(loader.get()))) {
+        return {};
     }
-    UINT32 index = 0;
-    BOOL exists = FALSE;
-    if (FAILED(fonts->FindFamilyName(name, &index, &exists)) || !exists) {
-        return FONT_FALLBACK;
+    Com<IDWriteFontSetBuilder1> builder;
+    if (FAILED(dw5->CreateFontSetBuilder(builder.put()))) {
+        return {};
     }
-    return name;
+    for (const auto& [_, data] : ::fonts::FILES) {
+        // The bytes are part of the exe: they outlive every use.
+        Com<IDWriteFontFile> file;
+        if (FAILED(loader->CreateInMemoryFontFileReference(dw, data.data(), static_cast<UINT32>(data.size()), nullptr, file.put()))) {
+            return {};
+        }
+        if (FAILED(builder->AddFontFile(file.get()))) {
+            return {};
+        }
+    }
+    Com<IDWriteFontSet> set;
+    if (FAILED(builder->CreateFontSet(set.put()))) {
+        return {};
+    }
+    Com<IDWriteFontCollection1> collection;
+    if (FAILED(dw5->CreateFontCollectionFromFontSet(set.get(), collection.put()))) {
+        return {};
+    }
+    Com<IDWriteFontCollection> out;
+    if (FAILED(collection->QueryInterface(__uuidof(IDWriteFontCollection), reinterpret_cast<void**>(out.put())))) {
+        return {};
+    }
+    return out;
+}
+
+// Bytes of a pixel of the memory target: B, G, R, A.
+constexpr size_t PIXEL_BYTES = 4;
+
+// Memory target of an off-window `Gfx`: a top-down 32-bit bitmap in a
+// memory DC, drawn to through a DC render target.
+//
+//  Gfx calls -> ID2D1DCRenderTarget -> memory DC -> DIB section `bits`
+struct Memory {
+    Com<ID2D1DCRenderTarget> rt;
+    HDC dc = nullptr;
+    HBITMAP bitmap = nullptr;
+    // What the DC held before `bitmap`, put back before it is deleted.
+    HGDIOBJ old = nullptr;
+    uint8_t* bits = nullptr;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    float scale = 1.0f;
+
+    Memory() = default;
+    Memory(const Memory&) = delete;
+    Memory& operator=(const Memory&) = delete;
+
+    ~Memory() {
+        // The handles were made by `new_` and are freed once.
+        rt.reset();
+        SelectObject(dc, old);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+    }
+
+    static std::unique_ptr<Memory> new_(ID2D1Factory* d2d, uint32_t w, uint32_t h, float scale);
+};
+
+std::unique_ptr<Memory> Memory::new_(ID2D1Factory* d2d, uint32_t w, uint32_t h, float scale) {
+    // A side GDI cannot hold would make a bitmap of another size.
+    constexpr uint32_t SIDE_MAX = 0x7FFF'FFFF;
+    if (w == 0 || h == 0 || w > SIDE_MAX || h > SIDE_MAX) {
+        return nullptr;
+    }
+    const LONG width = static_cast<LONG>(w), height = static_cast<LONG>(h);
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    // Negative: the first row is the top one.
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    D2D1_RENDER_TARGET_PROPERTIES props = {};
+    props.type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
+    props.pixelFormat = D2D1_PIXEL_FORMAT{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED};
+    props.dpiX = BASE_DPI * scale;
+    props.dpiY = BASE_DPI * scale;
+
+    // Every handle made here is owned by the returned value or freed on
+    // the way out.
+    const HDC dc = CreateCompatibleDC(nullptr);
+    if (dc == nullptr) {
+        return nullptr;
+    }
+    void* bits = nullptr;
+    const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (bitmap == nullptr) {
+        DeleteDC(dc);
+        return nullptr;
+    }
+    const HGDIOBJ old = SelectObject(dc, bitmap);
+    Com<ID2D1DCRenderTarget> rt;
+    const RECT area = {0, 0, width, height};
+    if (FAILED(d2d->CreateDCRenderTarget(&props, rt.put())) || FAILED(rt->BindDC(dc, &area))) {
+        rt.reset();
+        SelectObject(dc, old);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        return nullptr;
+    }
+    // Over a clear ground ClearType would leave color fringes.
+    rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+    auto m = std::make_unique<Memory>();
+    m->rt = std::move(rt);
+    m->dc = dc;
+    m->bitmap = bitmap;
+    m->old = old;
+    m->bits = static_cast<uint8_t*>(bits);
+    m->w = w;
+    m->h = h;
+    m->scale = scale;
+    return m;
 }
 
 } // namespace
@@ -71,12 +190,16 @@ struct Gfx::Impl {
     HWND hwnd = nullptr;
     Com<ID2D1Factory> d2d;
     Com<IDWriteFactory> dw;
-    Com<ID2D1HwndRenderTarget> rt;
+    // What the frame is drawn to: the window's target or the memory one.
+    Com<ID2D1RenderTarget> rt;
+    // The window's target, for `resize`.
+    Com<ID2D1HwndRenderTarget> window;
+    // Off-window drawing (`begin_offscreen`).
+    std::unique_ptr<Memory> memory;
     Com<ID2D1SolidColorBrush> brush;
     std::map<std::tuple<Size, Weight, Align>, Com<IDWriteTextFormat>> formats;
-    // Font family of `Face::Text` and `Face::Display`.
-    const wchar_t* text_font = FONT_FALLBACK;
-    const wchar_t* display_font = FONT_FALLBACK;
+    // The bundled fonts; `None` = system fonts.
+    Com<IDWriteFontCollection> fonts;
     // Round caps and joins for paths and polylines.
     Com<ID2D1StrokeStyle> round;
     float dpi = BASE_DPI;
@@ -103,8 +226,7 @@ std::optional<Gfx> Gfx::new_(HWND__* hwnd) {
     if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(s->dw.put())))) {
         return std::nullopt;
     }
-    s->text_font = family_or_fallback(s->dw.get(), FONT_TEXT);
-    s->display_font = family_or_fallback(s->dw.get(), FONT_DISPLAY);
+    s->fonts = bundled_fonts(s->dw.get());
     D2D1_STROKE_STYLE_PROPERTIES props = {};
     props.startCap = D2D1_CAP_STYLE_ROUND;
     props.endCap = D2D1_CAP_STYLE_ROUND;
@@ -118,9 +240,72 @@ std::optional<Gfx> Gfx::new_(HWND__* hwnd) {
     return Gfx(std::move(s));
 }
 
+// A `Gfx` without a window: frames go to memory (`begin_offscreen`).
+std::optional<Gfx> Gfx::offscreen() {
+    return new_(nullptr);
+}
+
+// Starts a frame of `w` x `h` physical pixels on a clear ground;
+// `scale` physical pixels make one DIP.
+bool Gfx::begin_offscreen(uint32_t w, uint32_t h, float scale) {
+    Impl& s = *impl_;
+    const bool fits = s.memory && s.memory->w == w && s.memory->h == h && s.memory->scale == scale;
+    if (!fits) {
+        s.rt.reset();
+        s.brush.reset();
+        s.memory = Memory::new_(s.d2d.get(), w, h, scale);
+    }
+    if (!s.memory) {
+        return false;
+    }
+
+    Com<ID2D1RenderTarget> rt(s.memory->rt.get());
+    rt->AddRef();
+    if (!s.brush) {
+        const D2D1_COLOR_F black = color(Color::rgb(0));
+        if (FAILED(rt->CreateSolidColorBrush(&black, nullptr, s.brush.put()))) {
+            s.brush.reset();
+        }
+    }
+    rt->BeginDraw();
+    const D2D1_COLOR_F clear = color(Color{0, 0});
+    rt->Clear(&clear);
+    s.rt = std::move(rt);
+    return static_cast<bool>(s.brush);
+}
+
+// Ends the frame: its pixels as B, G, R, A bytes with the alpha
+// multiplied in, rows from the top.
+std::optional<std::span<const uint8_t>> Gfx::end_offscreen() {
+    Impl& s = *impl_;
+    if (!s.rt) {
+        return std::nullopt;
+    }
+    const Com<ID2D1RenderTarget> rt = std::move(s.rt);
+    s.rt = {};
+    if (FAILED(rt->EndDraw(nullptr, nullptr))) {
+        s.memory.reset();
+        s.brush.reset();
+        return std::nullopt;
+    }
+    if (!s.memory) {
+        return std::nullopt;
+    }
+    const Memory& m = *s.memory;
+    // What GDI still holds back must be in the bitmap before it is read.
+    GdiFlush();
+    const auto len = util::checked_mul(static_cast<size_t>(m.w), static_cast<size_t>(m.h)).and_then([](size_t n) { return util::checked_mul(n, PIXEL_BYTES); });
+    if (!len) {
+        return std::nullopt;
+    }
+    // The DIB section holds `len` bytes and lives as long as `memory`.
+    return std::span<const uint8_t>(m.bits, *len);
+}
+
 // Frees the render target while the window is hidden; rebuilt on next paint.
 void Gfx::release() {
     impl_->rt.reset();
+    impl_->window.reset();
     impl_->brush.reset();
     impl_->formats.clear();
 }
@@ -133,9 +318,9 @@ void Gfx::set_dpi(uint32_t dpi) {
 }
 
 void Gfx::resize(uint32_t w, uint32_t h) {
-    if (impl_->rt) {
+    if (impl_->window) {
         const D2D1_SIZE_U size = {w, h};
-        impl_->rt->Resize(&size);
+        impl_->window->Resize(&size);
     }
 }
 
@@ -164,7 +349,9 @@ bool Gfx::Impl::ensure_target(uint32_t w, uint32_t h) {
     }
     target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
 
-    rt = std::move(target);
+    rt = Com<ID2D1RenderTarget>(target.get());
+    rt->AddRef();
+    window = std::move(target);
     brush = std::move(b);
     return true;
 }
@@ -185,6 +372,7 @@ void Gfx::end() {
     }
     if (FAILED(impl_->rt->EndDraw(nullptr, nullptr))) {
         impl_->rt.reset();
+        impl_->window.reset();
         impl_->brush.reset();
     }
 }
@@ -208,29 +396,29 @@ void Gfx::clear(Color c) const {
 
 void Gfx::fill(Rect r, float radius, Color c) const {
     const D2D1_ROUNDED_RECT rr = {rect(r), radius, radius};
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->FillRoundedRectangle(&rr, b); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->FillRoundedRectangle(&rr, b); });
 }
 
 void Gfx::stroke(Rect r, float radius, float width, Color c) const {
     // Inset by half the stroke so the border stays inside `r`.
     const Rect in = r.inset(width / 2.0f);
     const D2D1_ROUNDED_RECT rr = {rect(in), radius, radius};
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawRoundedRectangle(&rr, b, width, nullptr); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawRoundedRectangle(&rr, b, width, nullptr); });
 }
 
 void Gfx::circle(float cx, float cy, float radius, Color c) const {
     const D2D1_ELLIPSE e = {pt(cx, cy), radius, radius};
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->FillEllipse(&e, b); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->FillEllipse(&e, b); });
 }
 
 void Gfx::ring(float cx, float cy, float radius, float width, Color c) const {
     const D2D1_ELLIPSE e = {pt(cx, cy), radius, radius};
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawEllipse(&e, b, width, nullptr); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawEllipse(&e, b, width, nullptr); });
 }
 
 void Gfx::line(float x0, float y0, float x1, float y1, float width, Color c) const {
     const D2D1_POINT_2F p0 = pt(x0, y0), p1 = pt(x1, y1);
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawLine(p0, p1, b, width, nullptr); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawLine(p0, p1, b, width, nullptr); });
 }
 
 // Connected line with round joins (icons, chart).
@@ -252,7 +440,7 @@ void Gfx::fill_path(std::span<const Seg> segs, Color c) const {
     if (!geo) {
         return;
     }
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->FillGeometry(geo.get(), b, nullptr); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->FillGeometry(geo.get(), b, nullptr); });
 }
 
 void Gfx::stroke_path(std::span<const Seg> segs, float width, Color c) const {
@@ -261,7 +449,7 @@ void Gfx::stroke_path(std::span<const Seg> segs, float width, Color c) const {
         return;
     }
     ID2D1StrokeStyle* round = impl_->round.get();
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawGeometry(geo.get(), b, width, round); });
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawGeometry(geo.get(), b, width, round); });
 }
 
 // Path geometry of `segs`; figures left open are still filled.
@@ -319,16 +507,26 @@ IDWriteTextFormat* Gfx::Impl::format(Size size, Weight weight, Align align) {
     case Weight::Normal:
         w = DWRITE_FONT_WEIGHT_NORMAL;
         break;
+    case Weight::Medium:
+        w = DWRITE_FONT_WEIGHT_MEDIUM;
+        break;
     case Weight::Semibold:
+    case Weight::Bold:
         w = DWRITE_FONT_WEIGHT_SEMI_BOLD;
         break;
-    case Weight::Bold:
-        w = DWRITE_FONT_WEIGHT_BOLD;
+    }
+    const bool bundled = static_cast<bool>(fonts);
+    const wchar_t* family = nullptr;
+    switch (::gfx::size::face(size)) {
+    case Face::Ui:
+        family = bundled ? FONT_UI : FALLBACK_UI;
+        break;
+    case Face::Mono:
+        family = bundled ? FONT_MONO : FALLBACK_MONO;
         break;
     }
-    const wchar_t* family = ::gfx::size::face(size) == Face::Text ? text_font : display_font;
     Com<IDWriteTextFormat> f;
-    if (FAILED(dw->CreateTextFormat(family, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, ::gfx::size::px(size), LOCALE, f.put()))) {
+    if (FAILED(dw->CreateTextFormat(family, fonts.get(), w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, ::gfx::size::px(size), LOCALE, f.put()))) {
         return nullptr;
     }
 
@@ -372,13 +570,13 @@ void Gfx::text(std::string_view s, Rect r, Size size, Weight weight, Align align
         return;
     }
     const std::wstring utf16 = win::wide(s);
-    if (::gfx::size::tracking(size) > 0.0f) {
+    if (::gfx::size::tracking(size) != 0.0f) {
         impl_->tracked(utf16, f, r, ::gfx::size::tracking(size), c);
         return;
     }
     const D2D1_RECT_F box = rect(r);
     const UINT32 len = static_cast<UINT32>(utf16.size());
-    impl_->paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) {
+    impl_->paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) {
         rt->DrawText(utf16.c_str(), len, f, &box, b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
     });
 }
@@ -395,7 +593,7 @@ void Gfx::Impl::tracked(const std::wstring& utf16, IDWriteTextFormat* f, Rect r,
         const DWRITE_TEXT_RANGE all = {0, len};
         spaced->SetCharacterSpacing(0.0f, spacing, 0.0f, all);
     }
-    paint(c, [&](ID2D1HwndRenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawTextLayout(pt(r.x, r.y), layout.get(), b, D2D1_DRAW_TEXT_OPTIONS_NONE); });
+    paint(c, [&](ID2D1RenderTarget* rt, ID2D1SolidColorBrush* b) { rt->DrawTextLayout(pt(r.x, r.y), layout.get(), b, D2D1_DRAW_TEXT_OPTIONS_NONE); });
 }
 
 } // namespace platform::gfx

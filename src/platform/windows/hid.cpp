@@ -5,6 +5,7 @@
 // Core headers before <windows.h>: its macros (MB_RIGHT, MOD_SHIFT, ...)
 // would rewrite their constants.
 #include "hid_link.hpp"
+#include "log.hpp"
 #include "platform/platform.hpp"
 
 #include "platform/windows/internal.hpp"
@@ -36,6 +37,8 @@ constexpr DWORD DETAIL_CB_SIZE = 8;
 constexpr DWORD DETAIL_CB_SIZE = 6;
 #endif
 constexpr size_t STRING_CHARS = 127;
+// Reading a device's name strings this long is worth a log line.
+constexpr std::chrono::milliseconds SLOW_STRINGS{200};
 constexpr uint16_t USAGE_PAGE_DESKTOP = 0x01;
 constexpr uint16_t USAGE_MOUSE = 0x02;
 
@@ -146,7 +149,11 @@ bool external(std::string_view path) {
 }
 
 // Descriptor of one collection, opened for queries only (no reads or writes).
-std::optional<Interface> describe(std::string path) {
+// Collections `keep` rejects by (usage page, usage) are dropped before
+// their strings are read: each string is a request to the device and
+// can take seconds on a sleeping wireless one.
+template <class Keep>
+std::optional<Interface> describe(std::string path, Keep keep) {
     const std::wstring name = wide(path);
     const HANDLE raw = CreateFileW(name.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (raw == INVALID_HANDLE_VALUE) {
@@ -161,8 +168,20 @@ std::optional<Interface> describe(std::string path) {
         HIDP_CAPS caps = {};
         HidP_GetCaps(pp, &caps);
         HidD_FreePreparsedData(pp);
+        if (!keep(caps.UsagePage, caps.Usage)) {
+            CloseHandle(raw);
+            return std::nullopt;
+        }
+        const auto started = std::chrono::steady_clock::now();
+        DeviceInfo info = read_info(raw, attr);
+        // The usual suspect when the app is slow to find mice.
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+        if (took >= SLOW_STRINGS) {
+            log_::log("slow device %04X:%04X: names took %lld ms", static_cast<unsigned>(attr.VendorID), static_cast<unsigned>(attr.ProductID),
+                      static_cast<long long>(took.count()));
+        }
         Interface i;
-        i.info = read_info(raw, attr);
+        i.info = std::move(info);
         i.path = std::move(path);
         i.usage_page = caps.UsagePage;
         i.usage = caps.Usage;
@@ -294,7 +313,7 @@ std::vector<Interface> interfaces(uint16_t vid) {
         if (util::ascii_lower(p).find(tag) == std::string::npos) {
             continue;
         }
-        if (auto i = describe(std::move(p))) {
+        if (auto i = describe(std::move(p), [](uint16_t, uint16_t) { return true; })) {
             out.push_back(std::move(*i));
         }
     }
@@ -304,14 +323,13 @@ std::vector<Interface> interfaces(uint16_t vid) {
 // Mouse collections (generic desktop / mouse) of every vendor, USB and
 // Bluetooth only: a laptop's I²C touchpad is no mouse to configure.
 std::vector<Interface> mice() {
-    const auto mouse = [](const Interface& i) { return i.usage_page == USAGE_PAGE_DESKTOP && i.usage == USAGE_MOUSE; };
+    const auto mouse = [](uint16_t page, uint16_t usage) { return page == USAGE_PAGE_DESKTOP && usage == USAGE_MOUSE; };
     std::vector<Interface> out;
     for (std::string& p : interface_paths()) {
         if (!external(p)) {
             continue;
         }
-        auto i = describe(std::move(p));
-        if (i && mouse(*i)) {
+        if (auto i = describe(std::move(p), mouse)) {
             out.push_back(std::move(*i));
         }
     }

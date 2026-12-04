@@ -5,7 +5,7 @@
 //   HKCU\...\Uninstall\Whisker                     "Apps > Uninstall" entry
 //                                                  -> Whisker.exe --uninstall
 #include "i18n.hpp"
-#include "main.hpp"
+#include "whisker.hpp"
 #include "platform/platform.hpp"
 #include "store.hpp"
 

@@ -5,10 +5,10 @@
 //
 // Core headers before <windows.h>: its macros (MB_RIGHT, MOD_SHIFT, ...)
 // would rewrite their constants.
-#include "main.hpp"
 #include "platform/platform.hpp"
 #include "shell.hpp"
 #include "tray.hpp"
+#include "whisker.hpp"
 
 #include "platform/windows/internal.hpp"
 
@@ -107,11 +107,11 @@ uint32_t colorref(Color c) {
     return ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF);
 }
 
-// Sizes the window for `w` x `h` DIPs of client area, centered on the work area.
+// Sizes the window to `w` x `h` DIPs, centered on the work area. There
+// is no frame to add: the client area is the whole window (`WM_NCCALCSIZE`).
 void place(HWND h, float w, float hgt, UINT dpi) {
     const float s = static_cast<float>(dpi) / BASE_DPI;
-    RECT r = {0, 0, util::to_int<LONG>(w * s), util::to_int<LONG>(hgt * s)};
-    AdjustWindowRectExForDpi(&r, STYLE, FALSE, 0, dpi);
+    const RECT r = {0, 0, util::to_int<LONG>(w * s), util::to_int<LONG>(hgt * s)};
     RECT work = {};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
 
@@ -124,6 +124,30 @@ void place(HWND h, float w, float hgt, UINT dpi) {
 // Returns unused pages to the OS so the tray-only app stays small.
 void trim_memory() {
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+}
+
+// Frees the drawing objects once the window is gone. They must not wait for
+// the thread-local destructor at process exit: Direct2D then destroys its
+// software rasterizer after the thread pool it schedules on has been shut
+// down, and the resulting exception kills an otherwise clean exit.
+void free_shell() {
+    if (BORROWED || !SHELL) {
+        return;
+    }
+    Shell shell = std::move(*SHELL);
+    SHELL.reset();
+    shell.gfx.release();
+}
+
+// `WM_NCHITTEST`: the empty part of the app's title bar is the caption
+// (Windows then moves the window itself), the rest is client area.
+LRESULT hit_test(HWND h, LPARAM lp) {
+    POINT pt = {static_cast<int16_t>(lp & 0xFFFF), static_cast<int16_t>((lp >> 16) & 0xFFFF)};
+    ScreenToClient(h, &pt);
+    const bool caption =
+        with_shell([&](Shell& s) { return s.pointer.caption_at(static_cast<float>(pt.x) / s.scale, static_cast<float>(pt.y) / s.scale); })
+            .value_or(false);
+    return caption ? HTCAPTION : HTCLIENT;
 }
 
 std::pair<float, float> mouse_pos(const Shell& s, LPARAM lp) {
@@ -263,6 +287,16 @@ LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEWHEEL:
         on_wheel(h, wp, lp);
         break;
+    // No system title bar or frame: the app draws the whole window.
+    // The style keeps WS_CAPTION, so the taskbar, Win+arrows and the
+    // minimize animation still treat it as a normal window.
+    case WM_NCCALCSIZE:
+        if (wp != 0) {
+            return 0;
+        }
+        return DefWindowProcW(h, msg, wp, lp);
+    case WM_NCHITTEST:
+        return hit_test(h, lp);
     case WM_LBUTTONDOWN:
         on_down(h, lp);
         break;
@@ -390,7 +424,24 @@ void show() {
     SetForegroundWindow(hwnd());
 }
 
+// The window is the foreground one.
+bool is_active() {
+    return GetForegroundWindow() == hwnd();
+}
+
+// Minimizes to the taskbar.
+void minimize() {
+    ShowWindow(hwnd(), SW_MINIMIZE);
+}
+
+// The app's close button: the same as the system's.
+void close() {
+    PostMessageW(hwnd(), WM_CLOSE, 0, 0);
+}
+
 void quit() {
+    // Drawing objects go first, while the window they draw to still exists.
+    free_shell();
     DestroyWindow(hwnd());
 }
 
@@ -467,8 +518,43 @@ bool set_clipboard(std::string_view text) {
     return ok;
 }
 
+// Unicode text on the clipboard, at most `limit` UTF-16 units of it.
+std::optional<std::string> clipboard_text(size_t limit) {
+    if (OpenClipboard(hwnd()) == 0) {
+        return std::nullopt;
+    }
+    const HANDLE mem = GetClipboardData(CF_UNICODETEXT);
+    const auto* src = mem == nullptr ? nullptr : static_cast<const wchar_t*>(GlobalLock(mem));
+    if (src == nullptr) {
+        CloseClipboard();
+        return std::nullopt;
+    }
+
+    // The block's size bounds the read: the text may lack its NUL.
+    const size_t units = std::min(GlobalSize(mem) / sizeof(wchar_t), limit);
+    const std::wstring_view all(src, units);
+    const size_t end = std::min(all.find(wchar_t{0}), units);
+    std::string text = win::narrow(all.substr(0, end));
+    GlobalUnlock(mem);
+    CloseClipboard();
+    return text;
+}
+
 void set_tray(::tray::Level level, std::string_view tip) {
     tray::update(hwnd(), level, tip);
+}
+
+void set_tray_profiles(std::span<const std::string> names, size_t active) {
+    tray::set_profiles(names, active);
+}
+
+// Shows a file dialog once the current message is handled, so the
+// caller's state is free while the dialog runs its own message loop.
+void ask_file(::shell::FileAsk ask, std::string_view title, std::string_view name, std::string_view ext,
+              util::MoveFn<void(std::optional<std::filesystem::path>)> done) {
+    post([ask, title = std::string(title), name = std::string(name), ext = std::string(ext), done = std::move(done)]() mutable {
+        done(dialog::ask(hwnd(), ask, title, name, ext));
+    });
 }
 
 // System notification from the tray icon; a click on it opens the window.
@@ -505,6 +591,10 @@ bool create(std::string_view title, float w, float h, Hooks hooks) {
     const float scale = static_cast<float>(dpi) / BASE_DPI;
     SHELL.emplace(Shell{std::move(*gfx), hooks, Pointer{}, scale, false});
 
+    // Sharp corners are part of the design; Windows 11 rounds by default.
+    constexpr DWORD DWMWA_WINDOW_CORNER_PREFERENCE_ = 33;
+    constexpr uint32_t DWMWCP_DONOTROUND_ = 1;
+    DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE_, &DWMWCP_DONOTROUND_, sizeof(uint32_t));
     place(hw, w, h, dpi);
     tray::add(hw, APP_NAME);
     return true;
@@ -512,6 +602,113 @@ bool create(std::string_view title, float w, float h, Hooks hooks) {
 
 void run() {
     win::pump_messages();
+    free_shell();
 }
 
 } // namespace platform::window
+
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <thread>
+
+// The bug this covers only shows in a process that really exits: the
+// drawing objects sat in a thread-local, so Direct2D destroyed its
+// software rasterizer during process teardown, when the thread pool it
+// schedules on is already gone (0xc000000d from ntdll, an Application
+// Error in the event log). The test therefore runs `child_paints_and_exits`
+// in a second process and reads that process' exit code.
+//
+// Both are ignored here: they create a real window and a tray icon.
+// Run them with `--ignored exit_after_a_frame`.
+
+namespace platform::window {
+namespace {
+
+// Set only in the child, which paints a frame and then exits.
+constexpr std::string_view CHILD_VAR = "WHISKER_EXIT_CHILD";
+constexpr std::string_view CHILD_TEST = "child_paints_and_exits";
+// The child found no window to draw in, so there was nothing to check.
+constexpr int SKIPPED = 7;
+constexpr std::chrono::seconds CHILD_LIMIT{30};
+constexpr std::chrono::milliseconds CHILD_POLL{100};
+
+Hooks stubs() {
+    Hooks h;
+    h.draw = [](Gfx&, std::optional<view::Act>) { return std::vector<view::Hit>{}; };
+    h.act = [](view::Act) {};
+    h.drag = [](view::Act, size_t, Phase) {};
+    h.wheel = [](float, float, int32_t) {};
+    h.timer = [](size_t) {};
+    h.tray = [](::tray::TrayAction) {};
+    h.hidden = [] {};
+    h.settings = [] {};
+    h.key = [](KeyEvent) { return false; };
+    h.focus_lost = [] {};
+    return h;
+}
+
+// A window that drew one frame, which is what makes Direct2D build the
+// software render target the bug needs, then quits like the app does.
+TEST_IGNORED(child_paints_and_exits) {
+    if (std::getenv(std::string(CHILD_VAR).c_str()) == nullptr) {
+        return;
+    }
+    if (!create("Whisker test", 240.0f, 160.0f, stubs())) {
+        std::exit(SKIPPED);
+    }
+    with_shell([](Shell& s) {
+        s.gfx.begin(240, 160);
+        s.gfx.end();
+    });
+    quit();
+    run();
+    // Ends the process from this thread, as the app's main does, so the
+    // teardown that used to destroy the drawing objects is the one under test.
+    std::exit(0);
+}
+
+TEST_IGNORED(exit_after_a_frame_releases_the_drawing) {
+    const auto exe = current_exe();
+    CHECK(exe.has_value());
+    if (!exe) {
+        return;
+    }
+    // The child inherits the variable; the parent drops it right after.
+    const std::wstring var = wide(CHILD_VAR);
+    SetEnvironmentVariableW(var.c_str(), L"1");
+    const std::string_view args[] = {"--ignored", CHILD_TEST};
+    std::wstring line = win::command_line(*exe, args);
+    STARTUPINFOW si = {};
+    si.cb = sizeof(STARTUPINFOW);
+    PROCESS_INFORMATION pi = {};
+    const BOOL spawned = CreateProcessW(exe->c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi);
+    SetEnvironmentVariableW(var.c_str(), nullptr);
+    CHECK(spawned != 0);
+    if (spawned == 0) {
+        return;
+    }
+    CloseHandle(pi.hThread);
+
+    // The child ends itself; a crash or a WER dialog would leave it alive,
+    // so the wait is bounded.
+    const auto started = std::chrono::steady_clock::now();
+    while (WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) {
+        if (std::chrono::steady_clock::now() - started > CHILD_LIMIT) {
+            TerminateProcess(pi.hProcess, 1);
+            break;
+        }
+        std::this_thread::sleep_for(CHILD_POLL);
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    // Not 0 or SKIPPED: the drawing objects were still held when the process ended.
+    CHECK(code == 0 || code == static_cast<DWORD>(SKIPPED));
+}
+
+} // namespace
+} // namespace platform::window
+#endif

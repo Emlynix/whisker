@@ -7,6 +7,7 @@
 
 #include <shellapi.h>
 
+#include <string>
 #include <vector>
 
 namespace platform::tray {
@@ -24,9 +25,13 @@ constexpr UINT ICON_ID = 1;
 constexpr UINT_PTR MENU_OPEN = 1;
 constexpr UINT_PTR MENU_QUIT = 2;
 constexpr UINT_PTR MENU_ABOUT = 3;
+// Id of the first profile in the menu; the others follow.
+constexpr UINT_PTR MENU_PROFILE = 100;
 
 thread_local HICON ICON = nullptr;
 thread_local Level LEVEL = ::tray::level::Offline{};
+// Profile names for the menu and the active one's index.
+thread_local std::pair<std::vector<std::string>, size_t> PROFILES;
 
 NOTIFYICONDATAW data(HWND hwnd) {
     NOTIFYICONDATAW d = {};
@@ -52,11 +57,51 @@ void replace_icon(HICON icon) {
     }
 }
 
+// A name as menu text: `&` would underline the next letter.
+std::string plain_label(std::string_view name) {
+    std::string out;
+    for (const char c : name) {
+        if (c == '&') {
+            out += "&&";
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+// Appends "Profile ▸" with the profiles, the active one marked. Returns
+// how many it lists.
+size_t profile_menu(HMENU m) {
+    const auto [names, active] = PROFILES;
+    if (names.empty()) {
+        return 0;
+    }
+    const std::wstring title = wide(tr(T::Profile));
+    const HMENU sub = CreatePopupMenu();
+    for (size_t i = 0; i < names.size(); i++) {
+        const std::wstring label = wide(plain_label(names[i]));
+        AppendMenuW(sub, MF_STRING, MENU_PROFILE + i, label.c_str());
+    }
+    const UINT first = static_cast<UINT>(MENU_PROFILE), last = static_cast<UINT>(MENU_PROFILE + names.size() - 1);
+    CheckMenuRadioItem(sub, first, last, static_cast<UINT>(MENU_PROFILE + active), MF_BYCOMMAND);
+    // The parent menu owns the list: destroyed with it.
+    AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), title.c_str());
+    return names.size();
+}
+
+// A single click only passes by (the tooltip tells the battery); as
+// with other tray icons, the window takes a double click.
+bool opens(UINT event) {
+    return event == WM_LBUTTONDBLCLK || event == NIN_BALLOONUSERCLICK;
+}
+
 std::optional<TrayAction> menu(HWND hwnd) {
     const std::wstring open = wide(tr(T::TrayOpen)), about = wide(tr(T::About)), quit = wide(tr(T::TrayQuit));
     const HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, MENU_OPEN, open.c_str());
     AppendMenuW(m, MF_STRING, MENU_ABOUT, about.c_str());
+    const size_t count = profile_menu(m);
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, MENU_QUIT, quit.c_str());
 
@@ -68,16 +113,21 @@ std::optional<TrayAction> menu(HWND hwnd) {
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(m);
 
-    switch (static_cast<UINT_PTR>(cmd)) {
+    const UINT_PTR id = static_cast<UINT_PTR>(cmd);
+    switch (id) {
     case MENU_OPEN:
-        return TrayAction::Open;
+        return ::tray::tray_action::Open{};
     case MENU_ABOUT:
-        return TrayAction::About;
+        return ::tray::tray_action::About{};
     case MENU_QUIT:
-        return TrayAction::Quit;
+        return ::tray::tray_action::Quit{};
     default:
-        return std::nullopt;
+        break;
     }
+    if (id >= MENU_PROFILE && id < MENU_PROFILE + count) {
+        return ::tray::tray_action::Profile{id - MENU_PROFILE};
+    }
+    return std::nullopt;
 }
 
 // Turns the battery glyph into an icon.
@@ -102,6 +152,11 @@ HICON draw(const Level& level) {
 }
 
 } // namespace
+
+// The menu's profile list; none hides it.
+void set_profiles(std::span<const std::string> names, size_t active) {
+    PROFILES = {std::vector<std::string>(names.begin(), names.end()), active};
+}
 
 // Adds the icon; call again after Explorer restarts.
 void add(HWND hwnd, std::string_view tip) {
@@ -143,18 +198,40 @@ void remove(HWND hwnd) {
     replace_icon(nullptr);
 }
 
-// Handles `WM_TRAY`: left click or a click on our notification opens,
-// right click shows the menu.
+// Handles `WM_TRAY`: a double click or a click on our notification
+// opens, right click shows the menu.
 std::optional<TrayAction> on_message(HWND hwnd, LPARAM lparam) {
-    switch (static_cast<UINT>(lparam & 0xFFFF)) {
-    case WM_LBUTTONUP:
-    case NIN_BALLOONUSERCLICK:
-        return TrayAction::Open;
-    case WM_RBUTTONUP:
-        return menu(hwnd);
-    default:
-        return std::nullopt;
+    const UINT event = static_cast<UINT>(lparam & 0xFFFF);
+    if (opens(event)) {
+        return ::tray::tray_action::Open{};
     }
+    if (event == WM_RBUTTONUP) {
+        return menu(hwnd);
+    }
+    return std::nullopt;
 }
 
 } // namespace platform::tray
+
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+namespace platform::tray {
+namespace {
+
+TEST(a_profile_name_is_no_menu_mnemonic) {
+    CHECK_EQ(plain_label("R&D"), "R&&D");
+    CHECK_EQ(plain_label("FPS"), "FPS");
+}
+
+TEST(the_window_opens_on_a_double_click_only) {
+    CHECK(opens(WM_LBUTTONDBLCLK));
+    CHECK(opens(NIN_BALLOONUSERCLICK));
+    // Issue #6: a single click opened it by accident.
+    CHECK(!opens(WM_LBUTTONUP));
+    CHECK(!opens(WM_LBUTTONDOWN));
+}
+
+} // namespace
+} // namespace platform::tray
+#endif

@@ -1,4 +1,4 @@
-// HTTPS GET over WinHTTP: system proxy settings, system certificate
+// HTTPS GET and POST over WinHTTP: system proxy settings, system certificate
 // store, TLS checked by Windows. Redirects, cookies and automatic
 // credentials are switched off; the caller follows redirects itself.
 #include "platform/platform.hpp"
@@ -17,6 +17,7 @@ using win::wide;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::string_view GET = "GET";
+constexpr std::string_view POST = "POST";
 constexpr size_t CHUNK = 16 * 1024;
 // Longest `Location` header read, in UTF-16 units.
 constexpr size_t LOCATION_MAX = 8 * 1024;
@@ -83,9 +84,14 @@ std::optional<std::string> location_of(const Handle& request) {
     return out;
 }
 
-} // namespace
+// A POST body and its kind.
+struct Body {
+    std::span<const uint8_t> bytes;
+    Content content;
+};
 
-std::expected<Reply, NetError> get(const Fetch& req) {
+// One request; with a body it is a POST of plain text.
+std::expected<Reply, NetError> send(const Fetch& req, std::optional<Body> body) {
     const auto start = Clock::now();
     const std::wstring agent = wide(req.agent);
     const Handle session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
@@ -100,7 +106,7 @@ std::expected<Reply, NetError> get(const Fetch& req) {
     if (!connect.ok()) {
         return std::unexpected(NetError::Failed);
     }
-    const std::wstring verb = wide(GET), path = wide(req.path);
+    const std::wstring verb = wide(body ? POST : GET), path = wide(req.path);
     const Handle request(WinHttpOpenRequest(connect.get(), verb.c_str(), path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                             WINHTTP_FLAG_SECURE));
     if (!request.ok()) {
@@ -115,10 +121,25 @@ std::expected<Reply, NetError> get(const Fetch& req) {
         return std::unexpected(NetError::Failed);
     }
 
-    if (WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) == 0) {
+    BOOL sent = 0;
+    if (!body) {
+        sent = WinHttpSendRequest(request.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+    } else {
+        const std::wstring header = wide(content::header(body->content));
+        // Rust `u32::try_from`.
+        if (body->bytes.size() > 0xFFFF'FFFF) {
+            return std::unexpected(NetError::TooLarge);
+        }
+        const DWORD len = static_cast<DWORD>(body->bytes.size());
+        // Header length in characters, without the final NUL.
+        const DWORD chars = static_cast<DWORD>(header.size());
+        sent = WinHttpSendRequest(request.get(), header.c_str(), chars, const_cast<uint8_t*>(body->bytes.data()), len, len, 0);
+    }
+    // The timeouts are per phase: the whole request is bounded here.
+    if (sent == 0 || Clock::now() - start > req.timeout) {
         return std::unexpected(NetError::Failed);
     }
-    if (WinHttpReceiveResponse(request.get(), nullptr) == 0) {
+    if (WinHttpReceiveResponse(request.get(), nullptr) == 0 || Clock::now() - start > req.timeout) {
         return std::unexpected(NetError::Failed);
     }
     const auto status = status_of(request);
@@ -128,7 +149,7 @@ std::expected<Reply, NetError> get(const Fetch& req) {
     std::optional<std::string> location = location_of(request);
 
     // The receive timeout is per read: the whole body is bounded here.
-    std::vector<uint8_t> body;
+    std::vector<uint8_t> data;
     std::vector<uint8_t> buf(CHUNK, 0);
     while (true) {
         if (Clock::now() - start > req.timeout) {
@@ -143,12 +164,27 @@ std::expected<Reply, NetError> get(const Fetch& req) {
         }
         // `read` never exceeds CHUNK, the size handed in.
         const size_t got = std::min(static_cast<size_t>(read), CHUNK);
-        if (body.size() + got > req.limit) {
+        if (data.size() + got > req.limit) {
             return std::unexpected(NetError::TooLarge);
         }
-        body.insert(body.end(), buf.begin(), buf.begin() + static_cast<ptrdiff_t>(got));
+        data.insert(data.end(), buf.begin(), buf.begin() + static_cast<ptrdiff_t>(got));
     }
-    return Reply{*status, std::move(location), std::move(body)};
+    return Reply{*status, std::move(location), std::move(data)};
+}
+
+} // namespace
+
+std::expected<Reply, NetError> get(const Fetch& req) {
+    return send(req, std::nullopt);
+}
+
+std::expected<Reply, NetError> post(const Fetch& req, std::span<const uint8_t> body) {
+    return send(req, Body{body, Content::Text});
+}
+
+// POST of a body of the given kind.
+std::expected<Reply, NetError> post_as(const Fetch& req, std::span<const uint8_t> body, Content content) {
+    return send(req, Body{body, content});
 }
 
 } // namespace platform::net
