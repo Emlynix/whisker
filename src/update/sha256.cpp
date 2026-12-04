@@ -2,6 +2,7 @@
 #include "update/sha256.hpp"
 
 #include <bit>
+#include <string>
 #include <vector>
 
 namespace update::sha256 {
