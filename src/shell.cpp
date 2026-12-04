@@ -42,7 +42,7 @@ Moved Pointer::moved(float x, float y) {
     if (drag_) {
         return moved::Drag{drag_->act, slider_value(*drag_, x)};
     }
-    const std::optional<view::Act> hot = hit_at(x, y).transform([](const view::Hit& h) { return h.act; });
+    const std::optional<view::Act> hot = control_at(x, y).transform([](const view::Hit& h) { return h.act; });
     if (hot == hot_) {
         return moved::Nothing{};
     }
@@ -53,7 +53,7 @@ Moved Pointer::moved(float x, float y) {
 // Button down; a value starts a slider drag (capture the pointer, call
 // `Hooks::drag` with `Phase::Move`).
 std::optional<std::pair<view::Act, size_t>> Pointer::down(float x, float y) {
-    const std::optional<view::Hit> h = hit_at(x, y);
+    const std::optional<view::Hit> h = control_at(x, y);
     if (!h) {
         return std::nullopt;
     }
@@ -72,7 +72,7 @@ Released Pointer::up(float x, float y) {
         return released::Drag{h.act, slider_value(h, x)};
     }
     const std::optional<view::Act> pressed = std::exchange(pressed_, std::nullopt);
-    const std::optional<view::Act> under = hit_at(x, y).transform([](const view::Hit& h) { return h.act; });
+    const std::optional<view::Act> under = control_at(x, y).transform([](const view::Hit& h) { return h.act; });
     if (pressed && pressed == under) {
         return released::Click{*pressed};
     }
@@ -82,6 +82,22 @@ Released Pointer::up(float x, float y) {
 // The pointer left the window.
 void Pointer::leave() {
     hot_.reset();
+}
+
+// The point is on the empty part of the title bar: a press there
+// moves the window (the platform window does that, not the app).
+bool Pointer::caption_at(float x, float y) const {
+    const std::optional<view::Hit> h = hit_at(x, y);
+    return h && std::holds_alternative<view::kind::Caption>(h->kind);
+}
+
+// Something to press at the point; the caption is not.
+std::optional<view::Hit> Pointer::control_at(float x, float y) const {
+    std::optional<view::Hit> h = hit_at(x, y);
+    if (h && std::holds_alternative<view::kind::Caption>(h->kind)) {
+        return std::nullopt;
+    }
+    return h;
 }
 
 std::optional<view::Hit> Pointer::hit_at(float x, float y) const {
@@ -95,3 +111,47 @@ std::optional<view::Hit> Pointer::hit_at(float x, float y) const {
 }
 
 } // namespace shell
+
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+namespace shell {
+namespace {
+
+using gfx::Rect;
+using view::Act;
+using view::Hit;
+
+// A title bar with one button on its right end.
+Pointer title_bar() {
+    Pointer p;
+    p.set_hits({
+        Hit{.act = view::act::Caption{}, .rect = Rect::new_(0.0f, 0.0f, 800.0f, 32.0f), .kind = view::kind::Caption{}},
+        Hit{.act = view::act::WinClose{}, .rect = Rect::new_(760.0f, 0.0f, 40.0f, 32.0f), .kind = view::kind::Button{}},
+    });
+    return p;
+}
+
+} // namespace
+} // namespace shell
+
+using namespace shell;
+
+TEST(the_empty_title_bar_drags_and_its_buttons_click) {
+    Pointer p = title_bar();
+    CHECK(p.caption_at(300.0f, 10.0f));
+    CHECK(!p.caption_at(780.0f, 10.0f)); // a button on the bar is no caption
+    CHECK(!p.caption_at(300.0f, 100.0f)); // below the bar
+
+    // The caption itself is never hovered, pressed or clicked.
+    CHECK(std::holds_alternative<moved::Nothing>(p.moved(300.0f, 10.0f)));
+    CHECK(!p.busy());
+    CHECK(!p.down(300.0f, 10.0f).has_value());
+    CHECK(std::holds_alternative<released::Nothing>(p.up(300.0f, 10.0f)));
+
+    CHECK(!p.down(780.0f, 10.0f).has_value());
+    const Released r = p.up(780.0f, 10.0f);
+    const auto* c = std::get_if<released::Click>(&r);
+    CHECK(c != nullptr && c->_0 == Act{view::act::WinClose{}});
+}
+#endif

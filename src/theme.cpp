@@ -11,72 +11,89 @@ namespace theme {
 
 namespace {
 
-// Builds a theme from `[bg, card, card_hi, border, hover, text, muted,
-// subtle, faint, accent, accent_hover, on_accent, good, warn, bad]`.
-constexpr Theme make(std::string_view id, std::string_view name, bool dark, const std::array<uint32_t, 15>& c) {
+// The fifteen role colors plus warning and error, as `0xRRGGBB`.
+struct Tokens {
+    uint32_t bg;
+    uint32_t side;
+    uint32_t panel;
+    uint32_t sel;
+    uint32_t line;
+    uint32_t line2;
+    uint32_t text;
+    uint32_t muted;
+    uint32_t acc;
+    uint32_t acc_fill;
+    uint32_t acc_on;
+    uint32_t acc_soft;
+    uint32_t ok;
+    uint32_t input;
+    uint32_t track;
+    uint32_t warn;
+    uint32_t bad;
+};
+
+constexpr Theme make(std::string_view id, std::string_view name, bool dark, const Tokens& t) {
     const auto rgb = Color::rgb;
     return Theme{
         .id = id,
         .name = name,
         .dark = dark,
-        .bg = rgb(c[0]),
-        .card = rgb(c[1]),
-        .card_hi = rgb(c[2]),
-        .border = rgb(c[3]),
-        .hover = rgb(c[4]),
-        .text = rgb(c[5]),
-        .muted = rgb(c[6]),
-        .subtle = rgb(c[7]),
-        .faint = rgb(c[8]),
-        .accent = rgb(c[9]),
-        .accent_soft = Color{c[9], static_cast<uint8_t>(dark ? 0x26 : 0x1c)},
-        .accent_hover = rgb(c[10]),
-        .on_accent = rgb(c[11]),
-        .good = rgb(c[12]),
-        .warn = rgb(c[13]),
-        .bad = rgb(c[14]),
+        .bg = rgb(t.bg),
+        .side = rgb(t.side),
+        .panel = rgb(t.panel),
+        .sel = rgb(t.sel),
+        .line = rgb(t.line),
+        .line2 = rgb(t.line2),
+        .text = rgb(t.text),
+        .muted = rgb(t.muted),
+        .acc = rgb(t.acc),
+        .acc_fill = rgb(t.acc_fill),
+        .acc_on = rgb(t.acc_on),
+        .acc_soft = rgb(t.acc_soft),
+        .ok = rgb(t.ok),
+        .input = rgb(t.input),
+        .track = rgb(t.track),
+        .warn = rgb(t.warn),
+        .bad = rgb(t.bad),
         .scrim = Color{0x000000, static_cast<uint8_t>(dark ? 0xa0 : 0x60)},
+
+        .card = rgb(t.panel),
+        .card_hi = rgb(t.panel),
+        .border = rgb(t.line),
+        .hover = rgb(t.sel),
+        .subtle = rgb(t.muted),
+        .faint = rgb(t.line2),
+        .accent = rgb(t.acc),
+        .accent_soft = rgb(t.acc_soft),
+        .accent_hover = rgb(t.acc),
+        .on_accent = rgb(t.acc_on),
+        .good = rgb(t.ok),
     };
 }
 
 } // namespace
 
-const std::array<Theme, 9> THEMES = {
-    make("dark", "Dark", true, {
-        0x0c0f13, 0x161b22, 0x1c2330, 0x232b36, 0x1a212b, 0xe8ecf2, 0x8b95a5, 0x828c9b,
-        0x5d6675, 0x3ab8ff, 0x5cc6ff, 0x06121c, 0x3ddc84, 0xffb020, 0xff4d4f,
+// The design's four palettes. More can follow; a theme is only colors.
+const std::array<Theme, 4> THEMES = {
+    make("dark", "Dark", true, Tokens{
+        .bg = 0x141517, .side = 0x101113, .panel = 0x191a1d, .sel = 0x22242a, .line = 0x2c2e34, .line2 = 0x3e414a,
+        .text = 0xe5e5e3, .muted = 0xa0a2a8, .acc = 0xff7a3d, .acc_fill = 0xff7a3d, .acc_on = 0x141517, .acc_soft = 0x33221a,
+        .ok = 0x5cc48a, .input = 0x0f1012, .track = 0x2c2e34, .warn = 0xffb020, .bad = 0xff6b6b,
     }),
-    make("light", "Light", false, {
-        0xf3f5f8, 0xffffff, 0xeef3f9, 0xd9dfe7, 0xe4e9ef, 0x1a1f27, 0x5b6573, 0x646e7c,
-        0x98a2b0, 0x0067c0, 0x005ba8, 0xffffff, 0x167a45, 0x9a5b00, 0xd93a3c,
+    make("light", "Light", false, Tokens{
+        .bg = 0xeeeeec, .side = 0xf7f7f5, .panel = 0xfcfcfb, .sel = 0xe6e6e3, .line = 0xd3d3ce, .line2 = 0xb5b5af,
+        .text = 0x1b1b1a, .muted = 0x5c5c58, .acc = 0xc2410c, .acc_fill = 0xf25a1d, .acc_on = 0x1b1b1a, .acc_soft = 0xfdede5,
+        .ok = 0x2e7d32, .input = 0xffffff, .track = 0xdcdcd8, .warn = 0x8a5200, .bad = 0xc62828,
     }),
-    make("tokyo", "Tokyo Night", true, {
-        0x1a1b26, 0x1f2335, 0x292e42, 0x2f3549, 0x24283b, 0xc0caf5, 0x9aa5ce, 0x8b96bf,
-        0x565f89, 0x7aa2f7, 0x94b6fa, 0x1a1b26, 0x9ece6a, 0xe0af68, 0xf7768e,
+    make("tokyo", "Tokyo Night", true, Tokens{
+        .bg = 0x1a1b26, .side = 0x16161e, .panel = 0x1f2335, .sel = 0x2a2f45, .line = 0x2f344c, .line2 = 0x414868,
+        .text = 0xc0caf5, .muted = 0x9aa5ce, .acc = 0xff9e64, .acc_fill = 0xff9e64, .acc_on = 0x1a1b26, .acc_soft = 0x3a2e35,
+        .ok = 0x9ece6a, .input = 0x16161e, .track = 0x2f344c, .warn = 0xe0af68, .bad = 0xf7768e,
     }),
-    make("dracula", "Dracula", true, {
-        0x282a36, 0x303341, 0x3a3d4f, 0x44475a, 0x363949, 0xf8f8f2, 0xc0c4d6, 0xa2aac6,
-        0x6272a4, 0xbd93f9, 0xcbabfa, 0x282a36, 0x50fa7b, 0xffb86c, 0xff5555,
-    }),
-    make("monokai", "Monokai", true, {
-        0x272822, 0x2f302a, 0x3a3b34, 0x49483e, 0x34352e, 0xf8f8f2, 0xbab49c, 0xaca68e,
-        0x75715e, 0x66d9ef, 0x8be3f3, 0x272822, 0xa6e22e, 0xfd971f, 0xf92672,
-    }),
-    make("solarized", "Solarized", true, {
-        0x002b36, 0x073642, 0x0a4250, 0x0d4a58, 0x08404d, 0xeee8d5, 0xacb6b4, 0x9faaa8,
-        0x586e75, 0x268bd2, 0x4aa0dc, 0x00141a, 0x859900, 0xb58900, 0xdc322f,
-    }),
-    make("nord", "Nord", true, {
-        0x2e3440, 0x3b4252, 0x434c5e, 0x4c566a, 0x404859, 0xeceff4, 0xc5ccd8, 0xb5becc,
-        0x7b88a1, 0x88c0d0, 0x9fcdda, 0x2e3440, 0xa3be8c, 0xebcb8b, 0xbf616a,
-    }),
-    make("catppuccin", "Catppuccin", true, {
-        0x1e1e2e, 0x262637, 0x313244, 0x3a3b52, 0x2b2c3f, 0xcdd6f4, 0xa6adc8, 0x969cb6,
-        0x6c7086, 0xcba6f7, 0xd8bdf9, 0x1e1e2e, 0xa6e3a1, 0xf9e2af, 0xf38ba8,
-    }),
-    make("gruvbox", "Gruvbox", true, {
-        0x282828, 0x32302f, 0x3c3836, 0x504945, 0x383432, 0xebdbb2, 0xbdae93, 0xb1a28a,
-        0x7c6f64, 0x83a598, 0x9cb8ad, 0x1d2021, 0xb8bb26, 0xfabd2f, 0xfb4934,
+    make("dracula", "Dracula", true, Tokens{
+        .bg = 0x282a36, .side = 0x21222c, .panel = 0x2c2e3b, .sel = 0x393b4c, .line = 0x3e4052, .line2 = 0x50536a,
+        .text = 0xf8f8f2, .muted = 0xb4b8cf, .acc = 0xffb86c, .acc_fill = 0xffb86c, .acc_on = 0x21222c, .acc_soft = 0x4a3f3c,
+        .ok = 0x50fa7b, .input = 0x21222c, .track = 0x44475a, .warn = 0xf1fa8c, .bad = 0xff5555,
     }),
 };
 
@@ -129,6 +146,9 @@ void apply(Choice c) {
 
 #ifdef WHISKER_TESTS
 #include <cmath>
+#include <cstdio>
+#include <string>
+#include <utility>
 
 #include "test.hpp"
 
@@ -159,24 +179,29 @@ TEST(contrast_ratio_matches_wcag) {
 }
 
 // Text tokens of every theme pass WCAG AA (4.5:1) on every surface
-// text sits on, and button labels on the accent fill.
+// text sits on; so do accent text and labels on the accent fill.
 TEST(text_tokens_pass_wcag_aa) {
     constexpr double AA = 4.5;
-    for (const Theme& t : THEMES) {
-        for (Color fg : {t.text, t.muted, t.subtle}) {
-            for (Color bg : {t.bg, t.card, t.card_hi}) {
-                const double r = contrast(fg, bg);
-                if (r < AA) {
-                    std::printf("    %.*s: contrast %.2f\n", static_cast<int>(t.id.size()), t.id.data(), r);
-                }
-                CHECK(r >= AA);
-            }
-        }
-        const double r = contrast(t.on_accent, t.accent);
+    const auto check = [&](const Theme& t, const char* what, Color fg, Color bg) {
+        const double r = contrast(fg, bg);
         if (r < AA) {
-            std::printf("    %.*s: on_accent on accent is %.2f\n", static_cast<int>(t.id.size()), t.id.data(), r);
+            std::printf("    %.*s: %s is %.2f\n", static_cast<int>(t.id.size()), t.id.data(), what, r);
         }
         CHECK(r >= AA);
+    };
+    for (const Theme& t : THEMES) {
+        const std::pair<const char*, Color> surfaces[] = {{"bg", t.bg}, {"side", t.side}, {"panel", t.panel}, {"input", t.input}, {"sel", t.sel}};
+        for (const auto& [name, fg] : {std::pair{"text", t.text}, std::pair{"muted", t.muted}}) {
+            for (const auto& [surface, bg] : surfaces) {
+                check(t, (std::string(name) + " on " + surface).c_str(), fg, bg);
+            }
+        }
+        // Accent text sits on panels and on the selected segment, never
+        // straight on the window background.
+        for (const auto& [surface, bg] : {std::pair{"panel", t.panel}, std::pair{"acc_soft", t.acc_soft}}) {
+            check(t, (std::string("acc on ") + surface).c_str(), t.acc, bg);
+        }
+        check(t, "acc_on on acc_fill", t.acc_on, t.acc_fill);
     }
 }
 #endif
