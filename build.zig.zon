@@ -1,0 +1,9 @@
+.{
+    .name = .whisker,
+    // The app's version: the one place it is written.
+    .version = "0.9.3",
+    .fingerprint = 0x5faf0d9124e89416,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src", "data", "assets", "bundle", "tests", "LICENSE" },
+}

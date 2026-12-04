@@ -1,3 +1,7 @@
-/target
+/build
 *.tmp
+/.zig-cache/
+/zig-out/
+/.zig/
 /release
+/target

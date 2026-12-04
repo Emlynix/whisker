@@ -86,16 +86,20 @@ like any other.
 
 ## Build from source
 
-Rust 1.85 or newer (edition 2024).
+Whisker is written in C++23 and built with [Zig](https://ziglang.org)
+0.17, which brings its own C++ compiler for both systems.
 
 ```sh
-cargo build --release
+zig build -Doptimize=ReleaseSmall     # zig-out/bin/whisker
+zig build test
 ```
 
 - **Linux:** install the GTK 3 development package first
   (`libgtk-3-dev` on Debian / Ubuntu, `gtk3-devel` on Fedora).
+- **Windows exe from Linux:** add `-Dtarget=x86_64-windows-gnu`.
 
-Run the tests with `cargo test`.
+The version is in `build.zig.zon`. [PORTING.md](PORTING.md) holds the
+rules the code follows; until 0.9.2 the app was written in Rust.
 
 ## Contributing
 

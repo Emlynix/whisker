@@ -1,0 +1,2 @@
+The same app, rewritten in C++.
+- Looks and works as before; your settings, profiles and statistics stay

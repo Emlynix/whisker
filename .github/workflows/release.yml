@@ -1,7 +1,7 @@
 # Builds Whisker for Windows and Linux. A tag "v<version>" also signs the
 # files and publishes a GitHub release with latest.json for the updater.
 #
-#   tag v0.9.1 ──> test + build (windows, linux) ──> sign ──> release
+#   tag v0.9.3 ──> test + build (windows, linux) ──> sign ──> release
 #                                                     │
 #   release assets: whisker-windows-x86_64.exe(.sig), whisker-linux-x86_64(.sig),
 #                   latest.json  (pulled by whisker.emlynix.com / dl.emlynix.com)
@@ -18,7 +18,6 @@ permissions:
   contents: read
 
 env:
-  CARGO_TERM_COLOR: always
   # Where dl.emlynix.com mirrors the release files: <base>/<version>/<asset>.
   DL_BASE: https://dl.emlynix.com/whisker/stable
 
@@ -28,13 +27,18 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            built: target/release/whisker.exe
+            target: x86_64-windows-gnu
+            built: zig-out/bin/whisker.exe
             asset: whisker-windows-x86_64.exe
-          # Oldest supported runner: the binary runs on glibc 2.35 and newer.
+          # The binary runs on glibc 2.35 and newer, whatever the runner has.
           - os: ubuntu-22.04
-            built: target/release/whisker
+            target: x86_64-linux-gnu.2.35
+            built: zig-out/bin/whisker
             asset: whisker-linux-x86_64
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -42,24 +46,27 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev
 
-      - name: Rust
-        run: rustup update stable && rustup default stable
+      - name: Zig
+        run: bash tools/zig.sh
 
-      - name: Tag matches Cargo.toml
+      - name: Tag matches build.zig.zon
         if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
         run: |
-          crate=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          [ "v$crate" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $crate"; exit 1; }
+          version=$(grep -m1 '\.version' build.zig.zon | cut -d'"' -f2)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, build.zig.zon $version"; exit 1; }
 
       - name: Test
-        run: cargo test --locked
+        run: .zig/zig build test -Dtarget=${{ matrix.target }}
 
       - name: Build
-        shell: bash
         run: |
-          cargo build --release --locked
+          .zig/zig build -Doptimize=ReleaseSmall -Dtarget=${{ matrix.target }}
           mkdir dist && cp "${{ matrix.built }}" "dist/${{ matrix.asset }}"
+
+      # The demo and test switches belong to debug builds only.
+      - name: No debug switches in the release file
+        run: |
+          ! grep -a -q -e WHISKER_DEMO -e WHISKER_OPEN "dist/${{ matrix.asset }}"
 
       - uses: actions/upload-artifact@v7
         with:

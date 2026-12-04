@@ -1,6 +1,6 @@
 # Web-configurator mice (ATK, VXE, VGN, Lamzu, Pulsar, …)
 
-Research for `src/drivers/oemhid.rs`. Nothing here was tested on hardware by
+Research for `src/drivers/oemhid.cpp`. Nothing here was tested on hardware by
 us; "verified" means verified by the cited project on real hardware.
 
 ## Main source

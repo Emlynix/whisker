@@ -1,0 +1,31 @@
+// Exe icon (resource id 1, also used for the window) and version info:
+// what Rust build.rs had winresource generate. build.zig defines
+// VERSION_COMMAS (0,9,2,0) and VERSION_TEXT ("0.9.2"). UTF-8 source (en dash).
+#pragma code_page(65001)
+
+1 VERSIONINFO
+FILEVERSION VERSION_COMMAS
+PRODUCTVERSION VERSION_COMMAS
+FILEOS 0x40004
+FILETYPE 0x1
+FILESUBTYPE 0x0
+FILEFLAGSMASK 0x3f
+FILEFLAGS 0x0
+{
+BLOCK "StringFileInfo"
+{
+BLOCK "000004b0"
+{
+VALUE "FileDescription", "Whisker – mouse control"
+VALUE "FileVersion", VERSION_TEXT
+VALUE "ProductName", "Whisker"
+VALUE "ProductVersion", VERSION_TEXT
+}
+}
+BLOCK "VarFileInfo" {
+VALUE "Translation", 0x0, 0x04b0
+}
+}
+
+// Relative to this file (rc.exe and windres both look there first).
+1 ICON "../../../assets/icon.ico"

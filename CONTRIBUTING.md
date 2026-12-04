@@ -29,8 +29,8 @@ Open an [issue](https://github.com/Emlynix/whisker/issues) with:
 2. Sign the [Contributor License Agreement](CLA.md). The CLA Assistant bot
    asks for it on your first pull request; one signature covers all of
    them.
-3. Keep the pull request to one topic. `cargo test` and
-   `cargo clippy --release` must pass with no new warnings.
+3. Keep the pull request to one topic. `zig build test`
+   must pass and the build must add no new warnings.
 
 ### Code style
 
@@ -59,7 +59,7 @@ Open an [issue](https://github.com/Emlynix/whisker/issues) with:
 
 ### Translations
 
-All strings live in `src/i18n.rs`, one table per language. Use the formal
+All strings live in `src/i18n_tables.inc`, one table per language. Use the formal
 form of address where the language has one, and keep texts as short as
 the English ones.
 
