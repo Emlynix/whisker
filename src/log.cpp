@@ -667,4 +667,60 @@ TEST_CASE("repeated_lines_fold_into_one") {
     CHECK(got.contains("3 more times"));
     CHECK(got.ends_with("act Nav\n"));
 }
+
+// Stress: every thread logs (past `MAX`, so the file is cut back while
+// others wait), a crash handler writes raw lines, the report reads the
+// log, then the run ends. Meant for TSan/ASan (tools/sanitize.sh).
+TEST_CASE("the_shared_log_takes_lines_from_every_thread") {
+    constexpr int WRITERS = 4;
+    constexpr int LINES = 1500;
+#ifdef _WIN32
+    const int pid = _getpid();
+#else
+    const int pid = static_cast<int>(::getpid());
+#endif
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / util::format("whisker-log-stress-%d", pid);
+    fs::remove_all(dir, ec);
+    log_::start(dir, "stress");
+
+    std::vector<std::thread> threads;
+    for (int w = 0; w < WRITERS; w++) {
+        threads.emplace_back([w] {
+            for (int i = 0; i < LINES; i++) {
+                log_::log("writer %d line %d of the stress test, long enough to fill the file", w, i);
+            }
+        });
+    }
+    threads.emplace_back([] {
+        const std::string raw = std::string(CRASH_MARK) + "stress\n";
+        for (int i = 0; i < LINES; i++) {
+            (void)log_::crash_raw(bytes_of(raw));
+        }
+    });
+    threads.emplace_back([] {
+        for (int i = 0; i < 20; i++) {
+            CHECK(!log_::text().empty());
+        }
+    });
+    for (std::thread& t : threads) {
+        t.join();
+    }
+    log_::exit();
+    log_::log("after the end: nowhere");
+
+    const std::string got = read_file(dir / fs::path(FILE_)).value_or(std::string());
+    fs::remove_all(dir, ec);
+    CHECK(got.size() <= MAX + 4096);
+    CHECK(got.ends_with("--- exit\n"));
+    CHECK(!got.contains("nowhere"));
+    // No line was torn by another thread's write.
+    for (std::string_view l : lines(got)) {
+        const bool whole = l.starts_with(CRASH_MARK) || l.starts_with("---") || l.ends_with("fill the file") || l.ends_with("more times");
+        CHECK(whole);
+        if (!whole) {
+            break;
+        }
+    }
+}
 #endif

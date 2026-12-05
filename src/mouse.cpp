@@ -529,7 +529,11 @@ void MouseService::flush(std::chrono::milliseconds limit) const {
 } // namespace mouse
 
 #ifdef WHISKER_TESTS
+#include <atomic>
 #include <cstdio>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 #include "test.hpp"
 
@@ -542,5 +546,69 @@ TEST_CASE("print_hidpp_probe" * doctest::skip()) {
             std::printf("  %s\n", n.c_str());
         }
     }
+}
+
+// Stress: the UI thread and helper threads send while the worker runs,
+// then the service is dropped with commands still queued. Run under
+// TSan/ASan (tools/sanitize.sh); no device is opened (`Nothing`).
+TEST_CASE("service_survives_senders_and_a_drop_mid_queue") {
+    constexpr int SENDERS = 4;
+    constexpr int ROUNDS = 200;
+    auto probes = std::make_shared<std::atomic<int>>(0);
+    {
+        const mouse::MouseService service = mouse::MouseService::start(mouse::target::Nothing{}, drivers::Pick{}, [probes](mouse::Event ev) {
+            if (std::holds_alternative<mouse::event::Probe>(ev)) {
+                probes->fetch_add(1);
+            }
+        });
+        std::vector<std::thread> senders;
+        for (int s = 0; s < SENDERS; s++) {
+            senders.emplace_back([&service] {
+                for (int i = 0; i < ROUNDS; i++) {
+                    service.send(mouse::command::Probe{{}, drivers::Pick{}});
+                    service.send(mouse::command::Target{mouse::target::Nothing{}, drivers::Pick{}});
+                    service.send(mouse::command::Visible{i % 2 == 0});
+                }
+            });
+        }
+        service.flush(std::chrono::milliseconds(1));
+        for (std::thread& t : senders) {
+            t.join();
+        }
+        service.flush(std::chrono::seconds(10));
+        CHECK_EQ(probes->load(), SENDERS * ROUNDS);
+        // Dropped with more queued: the worker drains, then ends.
+        service.send(mouse::command::Probe{{}, drivers::Pick{}});
+    }
+    CHECK_EQ(probes->load(), SENDERS * ROUNDS + 1);
+}
+
+// The last owner drops the service from inside its own event callback
+// (on the worker thread): the worker must not join itself.
+TEST_CASE("service_dropped_from_its_own_callback") {
+    struct Shared {
+        std::mutex m;
+        std::optional<mouse::MouseService> service;
+        util::Channel<std::monostate> dropped;
+    };
+    auto shared = std::make_shared<Shared>();
+    // Held until the service is stored, so the callback finds it.
+    shared->m.lock();
+    shared->service =mouse::MouseService::start(mouse::target::Nothing{}, drivers::Pick{}, [shared](mouse::Event ev) {
+        if (!std::holds_alternative<mouse::event::Probe>(ev)) {
+            return;
+        }
+        std::optional<mouse::MouseService> last;
+        {
+            std::lock_guard lock(shared->m);
+            last = std::move(shared->service);
+            shared->service.reset();
+        }
+        last.reset();
+        shared->dropped.send(std::monostate{});
+    });
+    shared->service->send(mouse::command::Probe{{}, drivers::Pick{}});
+    shared->m.unlock();
+    CHECK(shared->dropped.recv_timeout(std::chrono::seconds(10)).has_value());
 }
 #endif

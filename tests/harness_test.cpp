@@ -2,6 +2,11 @@
 #include "test.hpp"
 #include "util.hpp"
 
+#include <atomic>
+#include <memory>
+#include <thread>
+#include <vector>
+
 TEST_CASE("util_integers_behave_like_rust") {
     CHECK_EQ(util::saturating_sub<uint8_t>(3, 5), 0);
     CHECK_EQ(util::saturating_add<uint8_t>(250, 10), 255);
@@ -34,4 +39,49 @@ TEST_CASE("channel_delivers_in_order") {
     CHECK_EQ(*ch.recv(), 3);
     CHECK(!ch.recv());
     CHECK(ch.recv_timeout(std::chrono::milliseconds(1)).error() == util::RecvError::Disconnected);
+}
+
+// Stress: senders on several threads, one receiver, closed while they
+// still send. Every accepted value arrives once; jobs moved through the
+// channel run on the receiver. Meant for TSan/ASan (tools/sanitize.sh).
+TEST_CASE("channel_under_concurrent_senders_and_close") {
+    constexpr int SENDERS = 4;
+    constexpr int EACH = 2000;
+    util::Channel<util::Job> ch;
+    std::atomic<int> accepted{0};
+    int ran = 0;
+
+    std::vector<std::thread> senders;
+    for (int s = 0; s < SENDERS; s++) {
+        senders.emplace_back([&] {
+            for (int i = 0; i < EACH; i++) {
+                auto payload = std::make_unique<int>(i);
+                if (ch.send([&ran, p = std::move(payload)] { ran += *p >= 0 ? 1 : 0; })) {
+                    accepted.fetch_add(1);
+                }
+            }
+        });
+    }
+    std::thread closer([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ch.close();
+    });
+
+    while (true) {
+        auto job = ch.recv_timeout(std::chrono::seconds(10));
+        if (!job) {
+            CHECK(job.error() == util::RecvError::Disconnected);
+            break;
+        }
+        (*job)();
+    }
+    for (std::thread& t : senders) {
+        t.join();
+    }
+    closer.join();
+    // Senders that lost the race were refused, never dropped silently.
+    while (auto job = ch.try_recv()) {
+        (*job)();
+    }
+    CHECK_EQ(ran, accepted.load());
 }
