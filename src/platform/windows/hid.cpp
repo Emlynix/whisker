@@ -441,10 +441,94 @@ std::optional<std::string> grant_command(const std::filesystem::path&) {
 } // namespace platform::hid
 
 #ifdef WHISKER_TESTS
+#include <thread>
+
 #include "test.hpp"
 
 namespace platform::hid {
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr std::chrono::milliseconds QUICK{1};
+constexpr std::chrono::milliseconds PATIENT{5000};
+constexpr DWORD PIPE_QUOTA = 4096;
+constexpr std::array<uint8_t, 8> REPORT = {0x04, 1, 2, 3, 4, 5, 6, 7};
+
+// A duplex named pipe stands in for a HID collection: `Channel::open`
+// opens it by path with overlapped I/O, as it opens a device.
+struct FakeDevice {
+    HANDLE server = INVALID_HANDLE_VALUE;
+    std::string path;
+
+    explicit FakeDevice(std::string_view tag) {
+        path = util::format("\\\\.\\pipe\\whisker-test-%.*s-%lu", static_cast<int>(tag.size()), tag.data(), GetCurrentProcessId());
+        server = CreateNamedPipeW(wide(path).c_str(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, PIPE_QUOTA, PIPE_QUOTA, 0, nullptr);
+    }
+    FakeDevice(const FakeDevice&) = delete;
+    FakeDevice& operator=(const FakeDevice&) = delete;
+    ~FakeDevice() {
+        if (server != INVALID_HANDLE_VALUE) {
+            CloseHandle(server);
+        }
+    }
+
+    // The channel to it, connected.
+    std::optional<Channel> open() const {
+        auto ch = Channel::open(path);
+        if (ch) {
+            ConnectNamedPipe(server, nullptr);
+        }
+        return ch;
+    }
+};
+
+// Each timed-out read is cancelled and over before its buffer dies: a
+// read left pending would swallow the next report into freed memory.
+TEST_CASE("a_timed_out_read_leaves_no_read_behind") {
+    constexpr int ROUNDS = 50;
+    const FakeDevice dev("read");
+    auto ch = dev.open();
+    CHECK(ch.has_value());
+    if (!ch) {
+        return;
+    }
+
+    for (int i = 0; i < ROUNDS; i++) {
+        CHECK(!ch->read(REPORT.size(), QUICK).has_value());
+    }
+
+    DWORD n = 0;
+    CHECK(WriteFile(dev.server, REPORT.data(), static_cast<DWORD>(REPORT.size()), &n, nullptr) != 0);
+    const auto got = ch->read(REPORT.size(), PATIENT);
+    CHECK(got == std::optional(std::vector<uint8_t>(REPORT.begin(), REPORT.end())));
+
+    // The way back works too.
+    CHECK(ch->write(REPORT, PATIENT));
+    std::array<uint8_t, REPORT.size()> back = {};
+    CHECK(ReadFile(dev.server, back.data(), static_cast<DWORD>(back.size()), &n, nullptr) != 0);
+    CHECK(back == REPORT);
+}
+
+// A device gone mid-read ends the read at once, not at its timeout.
+TEST_CASE("an_unplug_ends_a_pending_read") {
+    constexpr std::chrono::milliseconds GAP{50};
+    const FakeDevice dev("unplug");
+    auto ch = dev.open();
+    CHECK(ch.has_value());
+    if (!ch) {
+        return;
+    }
+
+    std::thread unplug([server = dev.server, GAP] {
+        std::this_thread::sleep_for(GAP);
+        DisconnectNamedPipe(server);
+    });
+    const auto started = Clock::now();
+    CHECK(!ch->read(REPORT.size(), PATIENT).has_value());
+    CHECK(Clock::now() - started < PATIENT / 2);
+    unplug.join();
+}
 
 TEST_CASE("transport_and_interface_from_path") {
     const std::string_view usb = R"(\?\hid#vid_248a&pid_5b2f&mi_01&col02#a&2736500e&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030})";

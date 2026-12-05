@@ -99,3 +99,38 @@ void listen(std::function<void()> on_show, std::function<void()> on_quit) {
 }
 
 } // namespace platform::single
+
+#ifdef WHISKER_TESTS
+#include <atomic>
+
+#include "test.hpp"
+#include "util.hpp"
+
+namespace platform::single {
+namespace {
+
+// Each signal from another process reaches the callback on the listener
+// thread. The event name is the test's own: a running Whisker must not
+// be told to show.
+TEST_CASE("each_signal_reaches_the_listener") {
+    constexpr int ROUNDS = 20;
+    constexpr std::chrono::milliseconds LIMIT{5000};
+    constexpr std::chrono::milliseconds POLL{1};
+    // Static: the detached listener outlives the test.
+    static std::atomic<int> calls{0};
+    const std::string name = util::format("Local\\Whisker.Test.%lu", GetCurrentProcessId());
+    on_event(name, [] { calls.fetch_add(1); });
+
+    for (int i = 1; i <= ROUNDS; i++) {
+        signal(name);
+        const auto start = Clock::now();
+        while (calls.load() < i && Clock::now() - start < LIMIT) {
+            std::this_thread::sleep_for(POLL);
+        }
+        CHECK_EQ(calls.load(), i);
+    }
+}
+
+} // namespace
+} // namespace platform::single
+#endif

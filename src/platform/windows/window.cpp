@@ -650,6 +650,47 @@ Hooks stubs() {
     return h;
 }
 
+// `post` from many threads while the UI thread drains the queue as on
+// `WM_WAKE`: every job runs once, on the draining thread, and a job may
+// post again. No window: the wake-ups go nowhere, the drain is called.
+TEST_CASE("posted_jobs_run_once_on_the_ui_thread") {
+    constexpr int PRODUCERS = 4;
+    constexpr int JOBS = 2000;
+    const DWORD ui = GetCurrentThreadId();
+    std::atomic<int> ran{0};
+    std::atomic<int> elsewhere{0};
+    std::atomic<int> producing{PRODUCERS};
+    const auto job = [&ran, &elsewhere, ui] {
+        if (GetCurrentThreadId() != ui) {
+            elsewhere.fetch_add(1);
+        }
+        ran.fetch_add(1);
+    };
+
+    std::vector<std::thread> producers;
+    for (int p = 0; p < PRODUCERS; p++) {
+        producers.emplace_back([&producing, job] {
+            for (int j = 0; j < JOBS; j++) {
+                post(job);
+            }
+            producing.fetch_sub(1);
+        });
+    }
+    // A job that posts one more: the queue is not locked while jobs run.
+    post([job] { post(job); });
+    while (producing.load() > 0) {
+        wndproc(nullptr, WM_WAKE, 0, 0);
+    }
+    for (std::thread& t : producers) {
+        t.join();
+    }
+    wndproc(nullptr, WM_WAKE, 0, 0);
+    wndproc(nullptr, WM_WAKE, 0, 0);
+
+    CHECK_EQ(ran.load(), PRODUCERS * JOBS + 1);
+    CHECK_EQ(elsewhere.load(), 0);
+}
+
 // A window that drew one frame, which is what makes Direct2D build the
 // software render target the bug needs, then quits like the app does.
 TEST_CASE("child_paints_and_exits" * doctest::skip()) {
