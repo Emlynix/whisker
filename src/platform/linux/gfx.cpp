@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <mutex>
 #include <numbers>
 
 #include "fonts.hpp"
@@ -235,8 +236,11 @@ Gfx& Gfx::operator=(Gfx&&) noexcept = default;
 Gfx::~Gfx() = default;
 
 Gfx Gfx::new_() {
-    // Before the first text layout: Pango lists fonts once.
-    load_fonts();
+    // Before the first text layout: Pango lists fonts once. Once per
+    // process: a second add duplicates every font in fontconfig's config
+    // while Pango's font thread may be reading it.
+    static std::once_flag fonts;
+    std::call_once(fonts, load_fonts);
     return Gfx(std::make_unique<Impl>());
 }
 
@@ -440,3 +444,23 @@ void Gfx::text(std::string_view s, Rect r, Size size, Weight weight, Align align
 }
 
 } // namespace platform::gfx
+
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+using platform::gfx::Gfx;
+
+TEST_CASE("bundled_fonts_register_once") {
+    // Fonts the app added to fontconfig's current config.
+    const auto app_fonts = [] {
+        const FcFontSet* s = FcConfigGetFonts(nullptr, FcSetApplication);
+        return s != nullptr ? s->nfont : 0;
+    };
+    (void)Gfx::new_();
+    const int first = app_fonts();
+    (void)Gfx::new_();
+    (void)Gfx::offscreen();
+    CHECK_EQ(app_fonts(), first);
+}
+
+#endif
