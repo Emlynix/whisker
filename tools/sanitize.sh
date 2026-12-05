@@ -36,7 +36,8 @@ rm -f "$dir/failed"
 cd "$root"
 ls src/*.cpp src/app/*.cpp src/devices/*.cpp src/drivers/*.cpp src/protocol/*.cpp src/update/*.cpp src/view/*.cpp \
     src/platform/linux/*.cpp tests/*.cpp ${EXTRA:-} | grep -v '^src/main.cpp$' > "$dir/sources"
-xargs -P "$(nproc)" -I{} bash -c 'compile {}' < "$dir/sources"
+# A sanitized unit needs about 1 GB to compile: few at a time.
+xargs -P "${JOBS:-4}" -I{} bash -c 'compile {}' < "$dir/sources"
 [ ! -f "$dir/failed" ] || { echo "BUILD FAILED: $(tr '\n' ' ' < "$dir/failed")"; exit 1; }
 
 objs="$(sed 's|[/.]|_|g; s|^|'"$dir"'/|; s|$|.o|' "$dir/sources")"
