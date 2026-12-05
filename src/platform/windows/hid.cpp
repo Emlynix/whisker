@@ -382,10 +382,26 @@ Channel::Channel(Channel&&) noexcept = default;
 Channel& Channel::operator=(Channel&&) noexcept = default;
 Channel::~Channel() = default;
 
+namespace {
+
+// Access that only queries a device and passes feature reports.
+constexpr DWORD QUERY_ONLY = 0;
+
+HANDLE open_handle(const std::wstring& name, DWORD access) {
+    return CreateFileW(name.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+}
+
+} // namespace
+
 std::optional<Channel> Channel::open(std::string_view path) {
     const std::wstring name = wide(path);
-    const HANDLE h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-                                 FILE_FLAG_OVERLAPPED, nullptr);
+    HANDLE h = open_handle(name, GENERIC_READ | GENERIC_WRITE);
+    if (h == INVALID_HANDLE_VALUE) {
+        // Windows keeps mouse and keyboard collections for itself and
+        // denies reading and writing them. Feature reports still pass
+        // on a handle opened for queries: enough for a Razer mouse.
+        h = open_handle(name, QUERY_ONLY);
+    }
     if (h == INVALID_HANDLE_VALUE) {
         return std::nullopt;
     }
@@ -547,6 +563,21 @@ TEST_CASE("laptop_touchpads_are_not_mice") {
     const std::string_view receiver = R"(\?\hid#vid_046d&pid_c52b&mi_01&col01#8&2cc9b1de&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})";
     CHECK(!external(touchpad));
     CHECK(external(receiver));
+}
+
+// Windows keeps a mouse collection for itself: opening one for reading
+// and writing is denied. Razer mice take their feature reports there.
+TEST_CASE("a_mouse_collection_opens_for_features") {
+    constexpr uint16_t DESKTOP = 0x01;
+    constexpr uint16_t MOUSE = 0x02;
+
+    // Nothing to check on a machine without a mouse (a build runner).
+    for (const Interface& i : mice()) {
+        if (i.usage_page != DESKTOP || i.usage != MOUSE) {
+            continue;
+        }
+        CHECK(Channel::open(i.path).has_value());
+    }
 }
 
 } // namespace
