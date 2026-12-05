@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <tuple>
 #include <vector>
 
@@ -53,9 +54,9 @@ D2D1_POINT_2F pt(float x, float y) {
     return D2D1_POINT_2F{x, y};
 }
 
-// The bundled fonts as a DirectWrite collection, read straight from
-// the exe's memory; `None` where the system cannot do that.
-Com<IDWriteFontCollection> bundled_fonts(IDWriteFactory* dw) {
+// Builds the collection of the bundled fonts, read straight from the
+// exe's memory; `None` where the system cannot do that.
+Com<IDWriteFontCollection> build_fonts(IDWriteFactory* dw) {
     Com<IDWriteFactory5> dw5;
     if (FAILED(dw->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(dw5.put())))) {
         return {};
@@ -91,6 +92,19 @@ Com<IDWriteFontCollection> bundled_fonts(IDWriteFactory* dw) {
         return {};
     }
     return out;
+}
+
+// The bundled fonts, built once per process: every `Gfx` shares the one
+// DirectWrite factory, and each build registers another font loader on
+// it that is never removed (one per off-window canvas of an edition).
+//
+// Never freed: the process ends without running destructors.
+Com<IDWriteFontCollection> bundled_fonts(IDWriteFactory* dw) {
+    static std::once_flag once;
+    static Com<IDWriteFontCollection>* shared = nullptr;
+
+    std::call_once(once, [&] { shared = new Com<IDWriteFontCollection>(build_fonts(dw)); });
+    return *shared;
 }
 
 // Bytes of a pixel of the memory target: B, G, R, A.
@@ -597,3 +611,25 @@ void Gfx::Impl::tracked(const std::wstring& utf16, IDWriteTextFormat* f, Rect r,
 }
 
 } // namespace platform::gfx
+
+#ifdef WHISKER_TESTS
+#include "test.hpp"
+
+namespace platform::gfx {
+
+TEST_CASE("bundled_fonts_are_built_once") {
+    Com<IDWriteFactory> dw;
+    const HRESULT made = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put()));
+    CHECK(SUCCEEDED(made));
+    if (FAILED(made)) {
+        return;
+    }
+    const Com<IDWriteFontCollection> first = bundled_fonts(dw.get());
+    const Com<IDWriteFontCollection> second = bundled_fonts(dw.get());
+
+    CHECK_NE(first.get(), nullptr);
+    CHECK_EQ(first.get(), second.get());
+}
+
+} // namespace platform::gfx
+#endif
