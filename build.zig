@@ -30,7 +30,10 @@ const WINDOWS_LIBS = [_][]const u8{
     "dbghelp", "imm32",
 };
 const LINUX_LIB_DIR = "/usr/lib/x86_64-linux-gnu";
-const LINUX_INCLUDE_DIR = "/usr/include";
+/// The system's own header folders: they hold its glibc headers too.
+/// fontconfig's header sits right in the first one.
+const LINUX_SYSTEM_INCLUDES = [_][]const u8{ "/usr/include", "/usr/include/x86_64-linux-gnu" };
+const PKG_CONFIG = [_][]const u8{"pkg-config"};
 const LINUX_LIBS = [_][]const u8{ "gtk+-3.0", "fontconfig" };
 
 /// No exceptions, no RTTI (PORTING.md); `#embed` is the stand-in for
@@ -52,14 +55,14 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(core);
 
     const exe = b.addExecutable(.{ .name = "whisker", .root_module = shell(b, target, optimize) });
-    exe.root_module.addCSourceFiles(.{ .files = &.{MAIN}, .flags = flags(b) });
+    exe.root_module.addCSourceFiles(.{ .files = &.{MAIN}, .flags = &CXX_FLAGS });
     exe.root_module.linkLibrary(core);
     finish(b, exe);
     b.installArtifact(exe);
 
     // The unit tests: the same sources with their TEST blocks compiled in.
     const tests = b.addExecutable(.{ .name = "whisker_tests", .root_module = module(b, target, optimize, .with) });
-    tests.root_module.addCSourceFiles(.{ .files = sources(b, &.{TEST_DIR}), .flags = flags(b) });
+    tests.root_module.addCSourceFiles(.{ .files = sources(b, &.{TEST_DIR}), .flags = &CXX_FLAGS });
     b.installArtifact(tests);
 
     const run_tests = b.addRunArtifact(tests);
@@ -102,10 +105,54 @@ fn shell(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.
     // so the file runs on older systems) Zig no longer looks into the
     // system's own library folder.
     m.addLibraryPath(b.graph.cwdRelativePath(LINUX_LIB_DIR));
-    for (LINUX_LIBS) |lib| {
-        m.linkSystemLibrary(lib, .{});
-    }
+    systemLibs(b, m);
     return m;
+}
+
+/// Links `LINUX_LIBS` as pkg-config describes them, with one change: the
+/// system's own include folders are searched after Zig's libc headers.
+///
+/// pkg-config may name them among GTK's folders (Ubuntu 22.04 does:
+/// -I/usr/include/x86_64-linux-gnu), and then the system's glibc
+/// headers replace half of Zig's:
+///
+///   Zig's <stdio.h> ──► <bits/types/...>  found in /usr/include first
+///                                         = another glibc version
+fn systemLibs(b: *std.Build, m: *std.Build.Module) void {
+    const INCLUDE = "-I";
+    const LIB = "-l";
+
+    var cflags = std.mem.tokenizeAny(u8, b.run(&(PKG_CONFIG ++ [_][]const u8{"--cflags-only-I"} ++ LINUX_LIBS)), " \r\n");
+    while (cflags.next()) |flag| {
+        if (!std.mem.startsWith(u8, flag, INCLUDE)) {
+            continue;
+        }
+        const dir = flag[INCLUDE.len..];
+        if (systemDir(dir)) {
+            continue;
+        }
+        m.addSystemIncludePath(b.graph.cwdRelativePath(dir));
+    }
+    for (LINUX_SYSTEM_INCLUDES) |dir| {
+        m.addAfterIncludePath(b.graph.cwdRelativePath(dir));
+    }
+
+    var libs = std.mem.tokenizeAny(u8, b.run(&(PKG_CONFIG ++ [_][]const u8{"--libs-only-l"} ++ LINUX_LIBS)), " \r\n");
+    while (libs.next()) |flag| {
+        if (!std.mem.startsWith(u8, flag, LIB)) {
+            continue;
+        }
+        m.linkSystemLibrary(flag[LIB.len..], .{ .use_pkg_config = .no });
+    }
+}
+
+fn systemDir(dir: []const u8) bool {
+    for (LINUX_SYSTEM_INCLUDES) |system| {
+        if (std.mem.eql(u8, std.mem.trimEnd(u8, dir, "/"), system)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The core and one platform backend, with or without the tests in them.
@@ -113,8 +160,8 @@ fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin
     const m = shell(b, target, optimize);
     const windows = target.result.os.tag == .windows;
 
-    m.addCSourceFiles(.{ .files = sources(b, &CORE_DIRS), .flags = flags(b) });
-    m.addCSourceFiles(.{ .files = sources(b, &.{if (windows) WINDOWS_DIR else LINUX_DIR}), .flags = flags(b) });
+    m.addCSourceFiles(.{ .files = sources(b, &CORE_DIRS), .flags = &CXX_FLAGS });
+    m.addCSourceFiles(.{ .files = sources(b, &.{if (windows) WINDOWS_DIR else LINUX_DIR}), .flags = &CXX_FLAGS });
 
     if (tests == .with) {
         m.addCMacro("WHISKER_TESTS", "1");
@@ -136,16 +183,6 @@ fn finish(b: *std.Build, exe: *std.Build.Step.Compile) void {
         .flags = &.{ b.fmt("/DVERSION_COMMAS={s}", .{commas}), b.fmt("/DVERSION_TEXT=\"{s}\"", .{VERSION}) },
     });
     exe.subsystem = .windows;
-}
-
-fn flags(b: *std.Build) []const []const u8 {
-    // With a glibc version in the target Zig drops the system's include
-    // folder too; fontconfig's header has no folder of its own for
-    // pkg-config to name. Searched last, so Zig's own libc headers win.
-    if (b.graph.host.result.os.tag == .linux) {
-        return &(CXX_FLAGS ++ [_][]const u8{ "-idirafter", LINUX_INCLUDE_DIR });
-    }
-    return &CXX_FLAGS;
 }
 
 /// Every `.cpp` directly inside `dirs` (not `main.cpp`), sorted, so a
