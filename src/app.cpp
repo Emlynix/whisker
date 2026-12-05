@@ -1964,7 +1964,11 @@ void run(StartMode mode, ::log_::Last last) {
     with_ctrl([](Controller& c) {
         if (!c.removed) {
             c.stats.save();
+            return;
         }
+        // Uninstalled: the edition's threads ran until `quit` above and
+        // may have written their files (a licence key) back since.
+        ::store::remove_data();
     });
 }
 
