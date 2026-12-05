@@ -705,3 +705,57 @@ void run() {
 }
 
 } // namespace platform::window
+
+#ifdef WHISKER_TESTS
+#include <array>
+#include <atomic>
+#include <thread>
+
+#include "test.hpp"
+
+TEST_CASE("posts_run_once_in_order_on_the_ui_thread") {
+    // As `sys::init_gtk`: the UI thread owns the default context.
+    GMainContext* ui = g_main_context_default();
+    CHECK(g_main_context_acquire(ui));
+    constexpr size_t THREADS = 4;
+    constexpr size_t JOBS = 2000;
+    const auto me = std::this_thread::get_id();
+    std::atomic<size_t> ran{0};
+    std::atomic<size_t> elsewhere{0};
+    // Next job number per producer; touched by jobs only.
+    std::array<size_t, THREADS> next{};
+    bool ordered = true;
+
+    std::vector<std::thread> producers;
+    for (size_t t = 0; t < THREADS; t++) {
+        producers.emplace_back([&, t] {
+            for (size_t i = 0; i < JOBS; i++) {
+                platform::window::post([&, t, i] {
+                    if (std::this_thread::get_id() != me) {
+                        elsewhere++;
+                    }
+                    ordered = ordered && next[t] == i;
+                    next[t] = i + 1;
+                    ran++;
+                });
+            }
+        });
+    }
+    // Drain like the main loop, bounded so a lost job fails, not hangs.
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (ran.load() < THREADS * JOBS && std::chrono::steady_clock::now() < limit) {
+        if (!g_main_context_iteration(ui, FALSE)) {
+            std::this_thread::yield();
+        }
+    }
+    for (std::thread& p : producers) {
+        p.join();
+    }
+    g_main_context_release(ui);
+
+    CHECK_EQ(ran.load(), THREADS * JOBS);
+    CHECK_EQ(elsewhere.load(), size_t{0});
+    CHECK(ordered);
+}
+
+#endif

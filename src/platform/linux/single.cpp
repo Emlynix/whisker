@@ -235,3 +235,66 @@ void listen(std::function<void()> on_show, std::function<void()> on_quit) {
 }
 
 } // namespace platform::single
+
+#ifdef WHISKER_TESTS
+#include <sys/stat.h>
+
+#include <vector>
+
+#include "test.hpp"
+
+using namespace platform::single;
+
+TEST_CASE("every_request_reaches_the_listener") {
+    // A private runtime folder: never the real instance's socket.
+    constexpr const char* VAR = "XDG_RUNTIME_DIR";
+    const std::optional<std::string> old = platform::sys::env(VAR);
+    const fs::path dir = fs::temp_directory_path() / util::format("whisker-single-%d", static_cast<int>(::getpid()));
+    fs::create_directories(dir);
+    ::setenv(VAR, dir.c_str(), 1);
+
+    // Counted on the listener thread, read here.
+    static std::atomic<size_t> shows{0};
+    static std::atomic<size_t> quits{0};
+    listen([] { shows++; }, [] { quits++; });
+
+    constexpr size_t THREADS = 6;
+    constexpr size_t EACH = 40;
+    std::vector<std::thread> clients;
+    for (size_t t = 0; t < THREADS; t++) {
+        clients.emplace_back([t] {
+            for (size_t i = 0; i < EACH; i++) {
+                if (t == 0 && i == 0) {
+                    // A client that connects and never writes stalls one turn only.
+                    const auto a = address(*socket_path());
+                    const Fd s(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+                    ::connect(s.fd, reinterpret_cast<const sockaddr*>(&*a), sizeof *a);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                    continue;
+                }
+                signal(t % 2 == 0 ? SHOW : QUIT);
+            }
+        });
+    }
+    for (std::thread& c : clients) {
+        c.join();
+    }
+    const size_t want_shows = (THREADS / 2) * EACH - 1;
+    const size_t want_quits = (THREADS / 2) * EACH;
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while ((shows.load() < want_shows || quits.load() < want_quits) && std::chrono::steady_clock::now() < limit) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK_EQ(shows.load(), want_shows);
+    CHECK_EQ(quits.load(), want_quits);
+
+    if (old) {
+        ::setenv(VAR, old->c_str(), 1);
+    } else {
+        ::unsetenv(VAR);
+    }
+    std::error_code e;
+    fs::remove_all(dir, e);
+}
+
+#endif

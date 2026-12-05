@@ -575,7 +575,10 @@ bool Channel::get_feature(std::span<uint8_t> buf) const {
 } // namespace platform::hid
 
 #ifdef WHISKER_TESTS
+#include <sys/socket.h>
 #include <unistd.h>
+
+#include <thread>
 
 #include "test.hpp"
 
@@ -630,6 +633,64 @@ TEST_CASE("grant_writes_the_rules") {
     CHECK(cmd.find(RULES_NAME) != std::string::npos);
     std::error_code e;
     std::filesystem::remove_all(dir, e);
+}
+
+namespace {
+
+// A channel over `fd` (a pipe or socket standing in for a hidraw node).
+Channel fake_channel(int fd) {
+    auto impl = std::make_unique<Channel::Impl>();
+    impl->fd = fd;
+    return Channel(std::move(impl));
+}
+
+} // namespace
+
+TEST_CASE("reports_cross_to_the_worker_in_order") {
+    // SEQPACKET keeps report boundaries, as hidraw does.
+    int fds[2];
+    CHECK_EQ(::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, fds), 0);
+    constexpr uint8_t REPORTS = 200;
+    std::vector<std::vector<uint8_t>> got;
+    // The channel moves to the worker, as the mouse service does.
+    std::thread worker([ch = fake_channel(fds[0]), &got] {
+        while (got.size() < REPORTS) {
+            auto r = ch.read(4, std::chrono::seconds(5));
+            if (!r) {
+                return;
+            }
+            got.push_back(std::move(*r));
+        }
+    });
+    for (uint8_t i = 0; i < REPORTS; i++) {
+        const uint8_t report[3] = {i, 0xAA, 0x55};
+        CHECK_EQ(::write(fds[1], report, sizeof report), ssize_t{3});
+    }
+    worker.join();
+    ::close(fds[1]);
+
+    CHECK_EQ(got.size(), size_t{REPORTS});
+    bool ordered = true;
+    for (size_t i = 0; i < got.size(); i++) {
+        // Unnumbered: id 0 prepended, then cut to `len`.
+        ordered = ordered && got[i] == std::vector<uint8_t>{0, static_cast<uint8_t>(i), 0xAA, 0x55};
+    }
+    CHECK(ordered);
+}
+
+TEST_CASE("unplug_ends_a_pending_read") {
+    int fds[2];
+    CHECK_EQ(::pipe2(fds, O_CLOEXEC | O_NONBLOCK), 0);
+    const auto start = std::chrono::steady_clock::now();
+    std::optional<std::vector<uint8_t>> r = std::vector<uint8_t>{};
+    std::thread worker([ch = fake_channel(fds[0]), &r] { r = ch.read(8, std::chrono::seconds(10)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // The device goes away: the node hangs up.
+    ::close(fds[1]);
+    worker.join();
+
+    CHECK(r == std::nullopt);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 }
 
 TEST_CASE("no_devices_is_not_an_error") {
