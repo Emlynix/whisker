@@ -71,7 +71,8 @@ inline constexpr float BODY = TOP + TAB_H + GAP;
 // Rust `env!("CARGO_PKG_VERSION")`; the build defines WHISKER_VERSION.
 inline constexpr std::string_view VERSION = WHISKER_VERSION;
 
-inline constexpr std::array<i18n::T, 8> EFFECT_NAMES = {
+// One name per effect, in the order of `protocol::effect::ALL`.
+inline constexpr std::array<i18n::T, protocol::effect::ALL.size()> EFFECT_NAMES = {
     i18n::T::EffOff,  i18n::T::EffStreaming, i18n::T::EffBreathing, i18n::T::EffSteady,
     i18n::T::EffNeon, i18n::T::EffSnake,     i18n::T::EffColorful,  i18n::T::EffWave,
 };
