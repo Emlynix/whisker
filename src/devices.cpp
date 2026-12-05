@@ -618,6 +618,8 @@ TEST_CASE("matches_models_brands_and_unknown") {
     CHECK_EQ(known(0x248A, 0x5B2F), "whiteshark/lionel");
     // Unlisted product of a vendor with a driver: its auto entry.
     CHECK_EQ(known(0x248A, 0x1234), "whiteshark/auto");
+    // A Telink chip of another maker is not a White Shark.
+    CHECK_EQ(known(0x248A, 0x5B4A), "spiritofgamer/elite-m70");
     CHECK_EQ(known(0x046D, 0xC539), "logitech/auto");
     CHECK_EQ(known(0x1B1C, 0x1B81), "corsair/dark-core-rgb-pro");
     // One product id, several firmwares: the driver tells them apart.
@@ -699,7 +701,7 @@ TEST_CASE("catalogue_is_brand_then_model") {
     for (const Brand& b : brands()) {
         names.push_back(b.title());
     }
-    CHECK_EQ(names.size(), size_t{13});
+    CHECK_EQ(names.size(), size_t{14});
     CHECK_EQ(names[0], "White Shark");
     CHECK(brands().back().models[0].entry == Entry::Other);
 
@@ -716,7 +718,7 @@ TEST_CASE("catalogue_is_brand_then_model") {
 
     // Brands with a vendor-wide driver end in their auto entry.
     for (const Brand& b : brands()) {
-        if (b.id == "eternico" || b.id == "other") {
+        if (b.id == "eternico" || b.id == "spiritofgamer" || b.id == "other") {
             continue;
         }
         if (b.models.back().entry != Entry::Auto) {

@@ -1798,6 +1798,23 @@ buttons = 6  # unverified
 layout = left 2, top 1  # unverified
 hand = vertical
 
+# A Telink chip (vendor id 0x248A, as White Shark) with another
+# protocol: vendor page 0xFF01, report id 0x07. From a user's report,
+# 2026-12-05; buttons from the maker's product page. Statistics only.
+[[brand]]
+id = spiritofgamer
+name = "Spirit of Gamer"
+family = none
+
+[[mouse]]
+brand = spiritofgamer
+model = "Elite M70"
+vid = 0x248A
+pids = 0x5B4A cable
+support = stats-only
+buttons = 8
+layout = left 2, top 2  # unverified
+
 # One OEM protocol (OpenMouse). Models on shared receivers have no
 # product id of their own: the mouse names itself (CID/MID).
 [[brand]]
