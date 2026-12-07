@@ -43,7 +43,7 @@ TEST_CASE("channel_delivers_in_order") {
 
 // Stress: senders on several threads, one receiver, closed while they
 // still send. Every accepted value arrives once; jobs moved through the
-// channel run on the receiver. Meant for TSan/ASan (tools/sanitize.sh).
+// channel run on the receiver. Meant for TSan/ASan (presets asan, tsan).
 TEST_CASE("channel_under_concurrent_senders_and_close") {
     constexpr int SENDERS = 4;
     constexpr int EACH = 2000;

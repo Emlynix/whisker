@@ -1,0 +1,3 @@
+# Third-party noise, never our code: fontconfig keeps the app's fonts
+# (added once) for good.
+leak:libfontconfig.so

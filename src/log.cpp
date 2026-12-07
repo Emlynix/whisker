@@ -670,7 +670,7 @@ TEST_CASE("repeated_lines_fold_into_one") {
 
 // Stress: every thread logs (past `MAX`, so the file is cut back while
 // others wait), a crash handler writes raw lines, the report reads the
-// log, then the run ends. Meant for TSan/ASan (tools/sanitize.sh).
+// log, then the run ends. Meant for TSan/ASan (presets asan, tsan).
 TEST_CASE("the_shared_log_takes_lines_from_every_thread") {
     constexpr int WRITERS = 4;
     constexpr int LINES = 1500;

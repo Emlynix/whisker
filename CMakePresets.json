@@ -1,0 +1,85 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": { "major": 3, "minor": 22, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}"
+        },
+        {
+            "name": "debug",
+            "displayName": "Debug, your compiler",
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "release",
+            "displayName": "Release, your compiler",
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "MinSizeRel" }
+        },
+        {
+            "name": "asan",
+            "displayName": "Tests under AddressSanitizer and UBSan",
+            "inherits": "debug",
+            "cacheVariables": { "WHISKER_SANITIZE": "address" }
+        },
+        {
+            "name": "tsan",
+            "displayName": "Tests under ThreadSanitizer",
+            "inherits": "debug",
+            "cacheVariables": { "WHISKER_SANITIZE": "thread" }
+        },
+        {
+            "name": "zig-release",
+            "hidden": true,
+            "inherits": "base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "MinSizeRel",
+                "WHISKER_RELEASE_DIR": "${sourceDir}/release"
+            }
+        },
+        {
+            "name": "zig-debug",
+            "hidden": true,
+            "inherits": "base",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ZIG_KEEP_CACHE": "ON" }
+        },
+        {
+            "name": "zig-windows",
+            "displayName": "Release for Windows with Zig, into release/",
+            "inherits": "zig-release",
+            "toolchainFile": "${sourceDir}/cmake/zig-windows.cmake"
+        },
+        {
+            "name": "zig-windows-debug",
+            "displayName": "Debug for Windows with Zig",
+            "inherits": "zig-debug",
+            "toolchainFile": "${sourceDir}/cmake/zig-windows.cmake"
+        },
+        {
+            "name": "zig-linux",
+            "displayName": "Release for Linux (glibc 2.35) with Zig, into release/",
+            "inherits": "zig-release",
+            "toolchainFile": "${sourceDir}/cmake/zig-linux.cmake"
+        },
+        {
+            "name": "zig-linux-debug",
+            "displayName": "Debug for Linux (glibc 2.35) with Zig",
+            "inherits": "zig-debug",
+            "toolchainFile": "${sourceDir}/cmake/zig-linux.cmake"
+        }
+    ],
+    "buildPresets": [
+        { "name": "debug", "configurePreset": "debug" },
+        { "name": "release", "configurePreset": "release" },
+        { "name": "asan", "configurePreset": "asan" },
+        { "name": "tsan", "configurePreset": "tsan" },
+        { "name": "zig-windows", "configurePreset": "zig-windows" },
+        { "name": "zig-windows-debug", "configurePreset": "zig-windows-debug" },
+        { "name": "zig-linux", "configurePreset": "zig-linux" },
+        { "name": "zig-linux-debug", "configurePreset": "zig-linux-debug" }
+    ]
+}

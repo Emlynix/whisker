@@ -86,19 +86,24 @@ like any other.
 
 ## Build from source
 
-Whisker is written in C++23 and built with [Zig](https://ziglang.org)
-0.17, which brings its own C++ compiler for both systems.
+Whisker is written in C++23 and built with CMake (3.22 or newer) and
+Ninja. Any compiler with `#embed` will do: GCC 15, Clang 19 or newer
+(MinGW-w64 on Windows).
 
 ```sh
-zig build -Doptimize=ReleaseSmall     # zig-out/bin/whisker
-zig build test
+cmake --preset release && cmake --build --preset release   # build/release/whisker
+cmake --preset debug && cmake --build --preset debug --target check   # unit tests
 ```
 
 - **Linux:** install the GTK 3 development package first
   (`libgtk-3-dev` on Debian / Ubuntu, `gtk3-devel` on Fedora).
-- **Windows exe from Linux:** add `-Dtarget=x86_64-windows-gnu`.
+- **The released files** are compiled with [Zig](https://ziglang.org)
+  0.17 as the C++ compiler, which builds for Windows and for an older
+  glibc from any host: `cmake --preset zig-windows` or `zig-linux`,
+  then `cmake --build --preset` of the same name; the file lands in
+  `release/`.
 
-The version is in `build.zig.zon`. [PORTING.md](PORTING.md) holds the
+The version is in `CMakeLists.txt`. [PORTING.md](PORTING.md) holds the
 rules the code follows; until 0.9.2 the app was written in Rust.
 
 ## Contributing

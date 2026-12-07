@@ -29,8 +29,8 @@ Open an [issue](https://github.com/Emlynix/whisker/issues) with:
 2. Sign the [Contributor License Agreement](CLA.md). The CLA Assistant bot
    asks for it on your first pull request; one signature covers all of
    them.
-3. Keep the pull request to one topic. `zig build test`
-   must pass and the build must add no new warnings.
+3. Keep the pull request to one topic. The unit tests
+   (`cmake --build --preset debug --target check`) must pass and the build must add no new warnings.
 
 ### Code style
 

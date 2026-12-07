@@ -1,7 +1,9 @@
 /build
 *.tmp
+/.zig/
+/.ninja/
+# Left by branches and tags that still build with build.zig.
 /.zig-cache/
 /zig-out/
-/.zig/
 /release
 /target

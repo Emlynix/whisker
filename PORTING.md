@@ -132,22 +132,19 @@ TEST_CASE("long_mouse_name_wraps_in_two_lines") {
 - `#[ignore]` tests are `TEST_CASE("name" * doctest::skip())`; run one
   with `whisker_tests --no-skip --test-case=name`.
 
-Build and run the tests of chosen files (they are compiled together with
-`tests/test_main.cpp` and `-DWHISKER_TESTS`):
+Build and run the tests (the same sources once more, with
+`-DWHISKER_TESTS` and `tests/test_main.cpp`; see `CMakeLists.txt`):
 
 ```
-bash tools/check.sh src/keys.cpp src/theme.cpp            # Windows (Git Bash)
-wsl -e bash tools/check.sh src/keys.cpp src/theme.cpp     # Linux
-NAME=mine bash tools/check.sh src/keys.cpp -- -tc=*theme*  # own build dir, test filter
-SYNTAX=1 bash tools/check.sh src/a.hpp src/b.cpp          # compile only
+cmake --preset debug && cmake --build --preset debug --target check
+build/debug/whisker_tests -tc=*theme*        # run from the root: a test filter
+cmake --preset asan && cmake --build --preset asan --target check   # also tsan
 ```
 
-Pass every `.cpp` the test binary needs to link. Once the whole app
-builds: `zig build test` (see `build.zig`).
-
-The only compiler is Zig's (`zig c++`: Clang with libc++), for both
-systems. libc++ has no `std::move_only_function`: use `util::MoveFn<R(A)>`
-(`util::Job` for `void()`).
+The released files are compiled by Zig's compiler (`zig c++`: Clang with
+libc++), the tests also by GCC with libstdc++; the code has to build
+with both. libc++ has no `std::move_only_function`: use
+`util::MoveFn<R(A)>` (`util::Job` for `void()`).
 
 ## Generated and converted files
 
@@ -166,7 +163,7 @@ systems. libc++ has no `std::move_only_function`: use `util::MoveFn<R(A)>`
 - `src/i18n_tables.inc`: the 13 translation tables (`EN`, `SK`, … as
   `constexpr std::array<std::string_view, COUNT>`), included by
   `i18n.cpp`. Converted from `i18n.rs` once; edited by hand since.
-- `WHISKER_VERSION` (a string literal define, from `build.zig.zon`) is `env!("CARGO_PKG_VERSION")`.
+- `WHISKER_VERSION` (a string literal define, from `CMakeLists.txt`) is `env!("CARGO_PKG_VERSION")`.
 
 ## Conventions fixed by the headers
 

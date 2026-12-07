@@ -1,9 +1,10 @@
 #!/bin/bash
-# Fetches the Zig the build needs into ./.zig and checks the archive
-# against the hash published on ziglang.org. For the release runners;
-# on your own machine any Zig of this version on PATH will do.
+# Fetches the Zig that compiles the released files into ./.zig and
+# checks the archive against the hash published on ziglang.org. For the
+# release runners; on your own machine any Zig of this version on PATH
+# will do. The zig-* presets look into ./.zig first.
 #
-#   bash tools/zig.sh && .zig/zig build
+#   bash tools/zig.sh && cmake --preset zig-linux
 set -euo pipefail
 VERSION=0.17.1
 case "$(uname -s)" in

@@ -1,0 +1,5 @@
+# Third-party noise, never our code: Pango's own font thread hands
+# fontconfig data over through GLib, whose locks TSan does not see.
+race:libfontconfig.so
+race:libpangoft2-1.0.so
+race:libglib-2.0.so

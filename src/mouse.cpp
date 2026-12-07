@@ -550,7 +550,7 @@ TEST_CASE("print_hidpp_probe" * doctest::skip()) {
 
 // Stress: the UI thread and helper threads send while the worker runs,
 // then the service is dropped with commands still queued. Run under
-// TSan/ASan (tools/sanitize.sh); no device is opened (`Nothing`).
+// TSan/ASan (presets asan, tsan); no device is opened (`Nothing`).
 TEST_CASE("service_survives_senders_and_a_drop_mid_queue") {
     constexpr int SENDERS = 4;
     constexpr int ROUNDS = 200;
