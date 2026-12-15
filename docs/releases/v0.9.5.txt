@@ -1,0 +1,3 @@
+A small maintenance release.
+- Reports you send now go to reports.emlynix.com
+- Nothing else changes in how the app looks or works

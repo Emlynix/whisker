@@ -1,7 +1,7 @@
 // Sends a report to the developers, only when the user clicks "Send"
 // on a text they see in full (a mouse report or the diagnostic log).
 //
-//   POST https://whisker.emlynix.com/api/report?kind=mouse|log
+//   POST https://reports.emlynix.com/report/whisker?kind=mouse|log
 //   Content-Type: text/plain; charset=utf-8
 //   body: the text as shown, at most 128 KB
 //

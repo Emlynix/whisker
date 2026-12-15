@@ -1,7 +1,7 @@
 // Sends a report to the developers, only when the user clicks "Send"
 // on a text they see in full (a mouse report or the diagnostic log).
 //
-//   POST https://whisker.emlynix.com/api/report?kind=mouse|log
+//   POST https://reports.emlynix.com/report/whisker?kind=mouse|log
 //   Content-Type: text/plain; charset=utf-8
 //   body: the text as shown, at most 128 KB
 //
@@ -28,8 +28,8 @@ using platform::Fetch;
 using platform::NetError;
 namespace net = platform::net;
 
-constexpr std::string_view HOST = "whisker.emlynix.com";
-constexpr std::string_view PATH = "/api/report";
+constexpr std::string_view HOST = "reports.emlynix.com";
+constexpr std::string_view PATH = "/report/whisker";
 constexpr std::string_view AGENT = "Whisker/" WHISKER_VERSION;
 // The service refuses more; the texts sent are far smaller.
 constexpr size_t BODY_MAX = 128 * 1024;
@@ -156,8 +156,8 @@ TEST_CASE("live_send" * doctest::skip()) {
 }
 
 TEST_CASE("kind_goes_into_the_query") {
-    CHECK_EQ(path_of(Kind::Mouse), "/api/report?kind=mouse");
-    CHECK_EQ(path_of(Kind::Log), "/api/report?kind=log");
+    CHECK_EQ(path_of(Kind::Mouse), "/report/whisker?kind=mouse");
+    CHECK_EQ(path_of(Kind::Log), "/report/whisker?kind=log");
 }
 
 TEST_CASE("oversized_text_is_never_sent") {
