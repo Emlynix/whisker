@@ -6,6 +6,16 @@
 #
 #   bash tools/zig.sh && cmake --preset zig-linux
 set -euo pipefail
+
+# Unzips $1 into $2. The Windows runner's Git Bash has no unzip.
+unzip_to() {
+    if command -v unzip >/dev/null; then
+        unzip -q "$1" -d "$2"
+    else
+        powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$1' -DestinationPath '$2'"
+    fi
+}
+
 VERSION=0.17.1
 case "$(uname -s)" in
     Linux)
@@ -22,7 +32,7 @@ echo "$sha  $archive" | sha256sum -c -
 
 mkdir .zig-unpacked
 case "$archive" in
-    *.zip) unzip -q "$archive" -d .zig-unpacked ;;
+    *.zip) unzip_to "$archive" .zig-unpacked ;;
     *) tar -xJf "$archive" -C .zig-unpacked ;;
 esac
 # The archive holds one folder named after itself.
