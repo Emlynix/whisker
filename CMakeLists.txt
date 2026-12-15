@@ -17,7 +17,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 # The app's version: the one place it is written.
-project(whisker VERSION 0.9.3 LANGUAGES CXX)
+project(whisker VERSION 0.9.4 LANGUAGES CXX)
 
 # No build type is neither optimized nor debuggable: say which.
 if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

@@ -3,7 +3,7 @@
 // The app's only network traffic: plain HTTPS GETs with a generic
 // `Whisker/<version>` User-Agent, nothing about the user or the mouse.
 //
-//     check():    latest.json (whisker.emlynix.com) ──404/error──> GitHub releases/latest
+//     check():    latest.json (dl.emlynix.com) ──404/error──> GitHub releases/latest
 //                      └── newer than this build + asset for this platform? -> Newer
 //     download(): asset url (allowlisted host) -> bytes, SHA-256 must match
 //     install():  exe.new (verified again on disk) -> exe -> exe.old,

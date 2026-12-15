@@ -25,7 +25,7 @@ namespace {
 namespace fs = std::filesystem;
 using json::Json;
 
-constexpr std::string_view MANIFEST_URL = "https://whisker.emlynix.com/latest.json";
+constexpr std::string_view MANIFEST_URL = "https://dl.emlynix.com/whisker/stable/latest.json";
 // The open app in the signed statement.
 constexpr std::string_view PRODUCT = "whisker";
 constexpr std::string_view GITHUB_URL = "https://api.github.com/repos/Emlynix/whisker/releases/latest";

@@ -67,7 +67,7 @@ the logged-in user access to mice of the supported brands only.
 
 Whisker works offline. The only connection it makes on its own is a daily update check
 (on by default, off in *Settings → General*): an HTTPS request to
-`whisker.emlynix.com`, or GitHub as a fallback, that sends your IP address
+`dl.emlynix.com`, or GitHub as a fallback, that sends your IP address
 and the app version. Updates are verified against a SHA-256 hash and an
 ECDSA signature before they replace the app. Settings and statistics stay
 on your computer.

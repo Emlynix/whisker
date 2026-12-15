@@ -1,0 +1,3 @@
+A small maintenance release.
+- Updates are now checked on dl.emlynix.com, with GitHub as the fallback
+- Nothing else changes in how the app looks or works
